@@ -1,0 +1,3 @@
+Oro Analyzer MOVIL - version plana (todos los archivos juntos, sin carpetas).
+Sube TODOS estos archivos a un repositorio de GitHub y despliega en Render.
+Herramienta de apoyo al analisis; no garantiza ganancias. El trading de futuros conlleva alto riesgo.
