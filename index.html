@@ -46,6 +46,11 @@ button,select,input{min-height:40px}#ch{height:min(62vh,520px)}}
 .sh{background:var(--pn);width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom,0px))}
 .tb{flex:1;font-size:18px;font-weight:800;padding:14px;border:0;border-radius:10px;color:#fff}.bu{background:var(--up)}.se{background:var(--dn)}.tb.dim{opacity:.5}.tb:not(.dim){box-shadow:0 0 0 2px var(--au)}
 #toast{z-index:30}
+#im{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;z-index:20;align-items:flex-end;justify-content:center}#im.on{display:flex}
+@media(min-width:900px){#im{align-items:center}#im .sh{border-radius:16px}}
+#im .sh{max-width:640px}.esc{border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:8px 0}.esc.p{border-color:var(--au)}
+.pill{display:inline-block;padding:2px 8px;border-radius:12px;font-weight:700;font-size:12px}.pill.up{background:rgba(38,194,129,.15)}.pill.dn{background:rgba(239,83,80,.15)}.pill.ne{background:var(--gr)}
+.ia{background:var(--bg);border:1px solid var(--au);border-radius:10px;padding:10px;margin-top:8px;font-size:13px;line-height:1.55}
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0e0e10"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
 </head>
@@ -54,8 +59,8 @@ button,select,input{min-height:40px}#ch{height:min(62vh,520px)}}
 <div class="top">
  <div><h1>🥇 ORO ANALYZER · GC / XAUUSD</h1><div class="mu" style="font-size:12px">Datos: <b id="src">DEMO</b> · <span id="clock"></span></div></div>
  <div class="bar" style="margin:0">
-  <select id="lk" style="width:auto"><option value="https://www.investing.com/commodities/gold">Investing.com</option><option value="https://finance.yahoo.com/quote/GC%3DF/">Yahoo Finance</option><option value="https://www.kitco.com/charts/gold">Kitco</option><option value="https://www.barchart.com/futures/quotes/GC*0/overview">Barchart</option><option value="https://tradingeconomics.com/commodity/gold">Trading Economics</option><option value="https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD">TradingView</option></select><a class="btn" id="lka" target="_blank" rel="noopener" href="https://www.investing.com/commodities/gold">📈 Mercado en vivo</a>
-  <button id="th">☀/🌙</button>
+  <select id="lk" style="width:auto"><option value="https://www.tradingview.com/chart/?symbol=COMEX%3AGC1%21">TradingView GC1!</option><option value="https://www.investing.com/commodities/gold">Investing.com</option><option value="https://finance.yahoo.com/quote/GC%3DF/">Yahoo Finance</option><option value="https://www.kitco.com/charts/gold">Kitco</option><option value="https://www.barchart.com/futures/quotes/GC*0/overview">Barchart</option><option value="https://tradingeconomics.com/commodity/gold">Trading Economics</option><option value="https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD">TradingView</option></select><a class="btn" id="lka" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=COMEX%3AGC1%21">📈 Mercado en vivo</a>
+  <button id="inf" class="on">📋 Informe GC1!</button><button id="th">☀/🌙</button>
  </div>
 </div>
 <div class="warn">⚠️ Esta herramienta es de apoyo al análisis. Ninguna estrategia garantiza ganancias; el trading de futuros conlleva alto riesgo de pérdida.</div>
@@ -66,7 +71,7 @@ button,select,input{min-height:40px}#ch{height:min(62vh,520px)}}
   <div class="bar" id="tfs"></div>
   <div class="bar">
    <select id="ms" style="width:auto"><option value="3">Confluencia ≥3</option><option value="4" selected>Confluencia ≥4</option><option value="5">Confluencia 5/5</option></select>
-   <select id="sr" style="width:auto"><option value="live">⚡ Tiempo real (PAXG)</option><option value="api">XAU/USD (retraso ~30 s)</option></select><button id="zi">＋</button><button id="zo">－</button><button id="zr">⤢</button><button id="lv">▶ Auto-actualizar</button>
+   <select id="sr" style="width:auto"><option value="gc">⚡ GC1! estimado (tiempo real)</option><option value="live">⚡ PAXG puro (tiempo real)</option><option value="api">XAU/USD (retraso ~30 s)</option></select><button id="zi">＋</button><button id="zo">－</button><button id="zr">⤢</button><button id="lv">▶ Auto-actualizar</button>
    <label style="margin:0;width:auto"><span class="mu">CSV propio:</span> <input type="file" id="csv" accept=".csv,.txt" style="width:auto;padding:3px"></label>
   </div>
   <div id="ch"></div>
@@ -91,11 +96,12 @@ button,select,input{min-height:40px}#ch{height:min(62vh,520px)}}
   <div id="op"></div><div id="js" class="mu"></div><div id="pa" class="mu" style="font-size:12px;margin-bottom:4px"></div><div class="s"><table id="jt"></table></div></div>
 </div>
 </div>
-<nav id="nav"><button data-k="c" class="on">📈<small>Gráfico</small></button><button data-k="s">🎯<small>Señal</small></button><button data-k="a">🧭<small>Análisis</small></button><button data-k="d">📒<small>Diario</small></button></nav>
+<nav id="nav"><button data-k="i">📋<small>Informe</small></button><button data-k="c" class="on">📈<small>Gráfico</small></button><button data-k="s">🎯<small>Señal</small></button><button data-k="a">🧭<small>Análisis</small></button><button data-k="d">📒<small>Diario</small></button></nav>
 <button id="fab">🔮</button>
 <div id="pm"><div class="sh"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">🔮 Predicción</h2><button id="pc">✕</button></div><div id="pb"></div>
 <div class="bar" style="margin-top:8px"><button class="tb bu" id="pbu">▲ COMPRAR</button><button class="tb se" id="pse">▼ VENDER</button></div>
 <div class="mu" style="font-size:11px">Registra una operación simulada en tu Diario con SL y TP; para operar de verdad, hazlo en tu bróker. <a id="plk" target="_blank" rel="noopener" style="color:var(--au)" href="#">Mercado en vivo</a><br>Estimación estadística basada en indicadores, no una garantía. Alto riesgo de pérdida.</div></div></div>
+<div id="im"><div class="sh"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:0">📋 Informe GC1!</h2><span><button id="ir">🔄</button> <button id="ic">✕</button></span></div><div id="ib"></div></div></div>
 <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
@@ -193,7 +199,7 @@ function beep(){try{navigator.vibrate&&navigator.vibrate([250,100,250]);if(!AC)r
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',3500)}
 
 /* ---------- Datos reales desde el backend (si falla, usa demo) ---------- */
-async function load(fit){if(SRC==='live'&&await loadLive(fit))return;try{const r=await fetch('/api/candles?tf='+tf);if(!r.ok)throw 0;const j=await r.json();data=j.candles;$('src').textContent=j.provider.toUpperCase()+' · '+j.symbol}catch(e){data=gen(tf);$('src').textContent='DEMO (backend sin datos)'}render();if(fit)zoom()}
+async function load(fit){if(SRC!=='api'&&await loadLive(fit))return;try{const r=await fetch('/api/candles?tf='+tf);if(!r.ok)throw 0;const j=await r.json();data=j.candles;$('src').textContent=j.provider.toUpperCase()+' · '+j.symbol}catch(e){data=gen(tf);$('src').textContent='DEMO (backend sin datos)'}render();if(fit)zoom()}
 /* ---------- Auto-actualización ---------- */
 function tick(){const d=data.at(-1),v=d.close*.0004*Math.sqrt(tf);if(++ticks%8===0)data.push({time:d.time+tf*60,open:d.close,high:d.close,low:d.close,close:d.close,volume:500});
  const x=data.at(-1);x.close+=(Math.random()-.5)*v;x.high=Math.max(x.high,x.close);x.low=Math.min(x.low,x.close);render()}
@@ -225,7 +231,7 @@ $('ja').onclick=()=>{const d=+$('jd').value,e=+$('je').value,x=+$('jx').value,z=
 
 $('lk').onchange=e=>$('lka').href=e.target.value;
 function strip(){const g=S.at(-1),e=$('strip');e.innerHTML=g?`<b class="${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'}</b><span>Entrada ${f(g.entry)}</span><span class="dn">SL ${f(g.sl)}</span><span class="up">TP1 ${f(g.tp1)}</span><span class="up">TP2 ${f(g.tp2)}</span>`:'<span class="mu">Sin señal activa</span>'}
-$('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.body.dataset.tab=b.dataset.k;[...$('nav').children].forEach(x=>x.classList.toggle('on',x===b));scrollTo(0,0)};
+$('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k==='i'){openInf();return}document.body.dataset.tab=b.dataset.k;[...$('nav').children].forEach(x=>x.classList.toggle('on',x===b));scrollTo(0,0)};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
 const HN=10;
@@ -277,9 +283,9 @@ $('pbu').onclick=()=>trade(1);$('pse').onclick=()=>trade(-1);
 
 /* ---------- Tiempo real: token de oro PAXG (1 PAXG = 1 onza troy), varias fuentes sin clave ---------- */
 const IV={1:'1m',5:'5m',15:'15m',60:'1h',240:'4h',1440:'1d'};
-let SRC=(()=>{try{return localStorage.getItem('src')||'live'}catch(e){return'live'}})(),ws=null,rt=null,pend=0,gen2=0;
+let SRC=(()=>{try{return localStorage.getItem('src')||'gc'}catch(e){return'gc'}})(),ws=null,rt=null,pend=0,gen2=0;
 function wsClose(){clearTimeout(rt);if(ws){ws.onclose=ws.onmessage=ws.onerror=null;try{ws.close()}catch(e){}ws=null}}
-function upsert(c){const l=data.at(-1);if(l&&l.time===c.time)data[data.length-1]=c;else if(!l||c.time>l.time)data.push(c);else return;
+function upsert(c){if(APP){c.open+=APP;c.high+=APP;c.low+=APP;c.close+=APP}const l=data.at(-1);if(l&&l.time===c.time)data[data.length-1]=c;else if(!l||c.time>l.time)data.push(c);else return;
  if(!pend)pend=setTimeout(()=>{pend=0;render()},700)}
 function tmo(p,ms){return Promise.race([p,new Promise((_,r)=>setTimeout(()=>r('timeout'),ms))])}
 /* Binance (dominio de solo datos y dominio principal) */
@@ -303,13 +309,62 @@ async function loadLive(fit){const g=++gen2;wsClose();
  const order=[best,...PROV.keys()].filter((v,i,a)=>a.indexOf(v)===i&&PROV[v]);
  for(const i of order){if(g!==gen2)return true;try{await PROV[i].start(g);if(g!==gen2)return true;
    best=i;try{localStorage.setItem('prov',i)}catch(e){}
-   $('src').textContent='⚡ '+PROV[i].name+' (tiempo real)';
-   ws.onclose=()=>{rt=setTimeout(()=>{if(SRC==='live'&&g===gen2)loadLive(false)},3000)};
+   APP=0;PN=PROV[i].name;applyOff();label();if(SRC==='gc')basis();
+   ws.onclose=()=>{rt=setTimeout(()=>{if(SRC!=='api'&&g===gen2)loadLive(false)},3000)};
   }catch(e){wsClose();continue}
   try{render();if(fit)zoom()}catch(e){console.error(e)}return true}
  SRC='api';$('sr').value='api';toast('Tiempo real no disponible en tu red: uso XAU/USD con retraso');return false}
-$('sr').value=SRC;$('sr').onchange=e=>{SRC=e.target.value;try{localStorage.setItem('src',SRC)}catch(er){}if(SRC!=='live')wsClose();load(true)};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&SRC==='live'&&!$('src').textContent.startsWith('CSV'))loadLive(false)});
+
+/* ---------- GC1!: movimiento en tiempo real de PAXG ajustado al nivel del futuro GC (COMEX) ----------
+   El backend entrega velas de GC=F (Yahoo, con ~10 min de retraso). Se comparan con las velas de PAXG
+   del mismo minuto/hora y la mediana de la diferencia (base) se suma al precio en vivo de PAXG. */
+let APP=0,PN='',OFF=(()=>{try{return localStorage.getItem('off')}catch(e){return null}})(),offT=0,offOK=false,offErr=false;OFF=OFF===null?null:+OFF;
+function shift(d){if(!d)return;data.forEach(x=>{x.open+=d;x.high+=d;x.low+=d;x.close+=d});APP+=d}
+function applyOff(){const want=SRC==='gc'&&OFF!==null?OFF:0;shift(want-APP)}
+function label(){if($('src').textContent.startsWith('CSV'))return;
+ $('src').textContent=SRC!=='gc'?'⚡ '+PN+' (tiempo real)':OFF===null?'⚡ '+PN+(offErr?' · sin ajuste a GC1!':' · calculando ajuste a GC1!…'):
+  `⚡ GC1! estimado · ${PN} ${OFF>=0?'+':''}${f(OFF)}${offOK?'':' (último ajuste)'}`}
+async function basis(){if(SRC!=='gc'||!data.length)return;try{
+ const t=+tf<=60?tf:60,r=await fetch('/api/gc?tf='+t);if(!r.ok)throw 0;const j=await r.json();
+ const m=new Map(data.map(x=>[x.time,x])),df=[];
+ j.candles.forEach(c=>{const p=m.get(c.time);if(p){df.push(c.open-(p.open-APP));if(t==tf)df.push(c.close-(p.close-APP))}});
+ if(df.length<4)throw 0;const v=df.slice(-60).sort((a,b)=>a-b),med=v[v.length>>1];
+ OFF=med;offOK=true;offErr=false;offT=Date.now();try{localStorage.setItem('off',OFF)}catch(e){}
+ applyOff();label();render()
+ }catch(e){offOK=false;offErr=true;label();if(OFF===null)toast('No pude leer GC1! ahora: muestro PAXG sin ajuste')}}
+setInterval(()=>{if(!document.hidden&&SRC==='gc'&&Date.now()-offT>300000)basis()},60000);
+$('sr').value=SRC;$('sr').onchange=e=>{SRC=e.target.value;try{localStorage.setItem('src',SRC)}catch(er){}if(SRC==='api')wsClose();load(true)};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&SRC!=='api'&&!$('src').textContent.startsWith('CSV'))loadLive(false)});
+
+/* ---------- Informe GC1! (15m / 1h / 4h) y análisis opcional con Claude ---------- */
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const md=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#{1,4}\s*(.+)$/gm,'<b style="color:var(--au)">$1</b>').replace(/^\s*[-*•]\s+/gm,'• ').replace(/\n/g,'<br>');
+const tcls=t=>t==='alcista'?'up':t==='bajista'?'dn':'ne';
+let INF=null;
+function infHTML(j){const hr=new Date(j.hora*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+ const tf=['4h','1h','15m'].map(k=>{const x=j.tfs[k];return`<div class="row"><span><b>${k}</b> <span class="mu">${esc(x.estructura)}</span></span><span><span class="pill ${tcls(x.tendencia)} ${tcls(x.tendencia)}">${esc(x.tendencia)}</span> <span class="mu">RSI ${f(x.rsi,0)}</span></span></div>`}).join('');
+ const e=(x,i)=>`<div class="esc ${i?'':'p'}"><b class="${x.lado==='compra'?'up':'dn'}">${x.lado==='compra'?'▲':'▼'} ${esc(x.nombre)}</b> <span class="mu">${i?'alternativo':'principal'}</span><div class="mu" style="font-size:12px;margin:3px 0">${esc(x.gatillo)}</div>
+  <div class="row"><span class="mu">Entrada</span><b>${f(x.entrada,1)}</b></div><div class="row"><span class="mu">Stop loss</span><b class="dn">${f(x.sl,1)}</b></div><div class="row"><span class="mu">TP1 / TP2</span><b class="up">${f(x.tp1,1)} / ${f(x.tp2,1)}</b></div>
+  <div class="row"><span class="mu">R:R · Riesgo</span><b>1:${f(x.rr,1)} · GC $${x.riesgo_gc} · MGC $${x.riesgo_mgc}</b></div></div>`;
+ return`<div class="mu" style="font-size:12px;margin:6px 0">${esc(j.fuente)} · última vela ${hr}</div>
+ <div class="big">${f(j.precio,1)} <span class="pill ${tcls(j.sesgo)} ${tcls(j.sesgo)}">Sesgo ${esc(j.sesgo)}</span></div>
+ <h2 style="margin-top:10px">Contexto</h2>${tf}
+ <h2 style="margin-top:10px">Niveles clave</h2>
+ <div class="row"><span class="mu">Resistencias</span><b class="dn">${j.resistencias.map(x=>f(x,1)).join(' · ')}</b></div>
+ <div class="row"><span class="mu">Soportes</span><b class="up">${j.soportes.map(x=>f(x,1)).join(' · ')}</b></div>
+ <h2 style="margin-top:10px">Escenarios</h2>${j.escenarios.map(e).join('')}
+ <div style="font-size:12px">${j.notas.map(n=>'• '+esc(n)).join('<br>')}</div>
+ <div style="margin-top:10px">${j.ia_disponible?'<button id="iaB" class="on" style="width:100%;padding:10px">🤖 Pedir análisis a Claude</button>':'<div class="mu" style="font-size:11px">Para el análisis escrito por Claude, agrega la variable ANTHROPIC_API_KEY en Render.</div>'}<div id="iaT"></div></div>
+ <div class="mu" style="font-size:11px;margin-top:10px">Análisis técnico automático de apoyo, no es asesoría financiera. El trading de futuros conlleva alto riesgo.</div>`}
+async function loadInf(){$('ib').innerHTML='<div class="mu" style="padding:20px 0">Analizando 15m, 1h y 4h…</div>';
+ try{const r=await fetch('/api/analisis');const j=await r.json();if(!r.ok)throw j.detail||r.status;INF=j;$('ib').innerHTML=infHTML(j);
+  const b=$('iaB');if(b)b.onclick=askIA}catch(e){$('ib').innerHTML=`<div class="warn">No pude armar el informe ahora (${esc(e)}). Prueba de nuevo en un minuto.</div>`}}
+async function askIA(){const b=$('iaB');b.disabled=true;b.textContent='🤖 Claude está analizando…';
+ try{const r=await fetch('/api/analisis?ia=1');const j=await r.json();if(!r.ok)throw j.detail||r.status;$('iaT').innerHTML=`<div class="ia">${md(j.ia_texto)}</div>`;b.style.display='none'}
+ catch(e){$('iaT').innerHTML=`<div class="warn" style="margin-top:8px">${esc(e)}</div>`;b.disabled=false;b.textContent='🤖 Pedir análisis a Claude'}}
+function openInf(){$('im').classList.add('on');loadInf()}
+$('inf').onclick=openInf;$('ir').onclick=loadInf;$('ic').onclick=()=>$('im').classList.remove('on');
+$('im').onclick=e=>{if(e.target===$('im'))$('im').classList.remove('on')};
 /* ---------- Inicio ---------- */
 try{const t=localStorage.getItem('th');if(t)document.documentElement.dataset.theme=t}catch(e){}
 setInterval(()=>$('clock').textContent=new Date().toUTCString().slice(17,25)+' UTC',1000);
