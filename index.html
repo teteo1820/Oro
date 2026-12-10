@@ -168,6 +168,14 @@ tr:hover td{background:var(--pn2)}
 .ia{background:var(--pn2);border:1px solid var(--bd2);border-radius:10px;padding:12px;margin-top:8px;font-size:13px;line-height:1.6}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#1E293B;color:var(--tx);border:1px solid var(--bd2);padding:10px 16px;border-radius:10px;font-weight:600;display:none;z-index:30;box-shadow:0 10px 30px rgba(0,0,0,.4);max-width:92vw}
 :root[data-theme="light"] #toast{background:#0F172A;color:#fff}
+.alr{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--gr);font-size:12px}
+.alr #vm{border:0;background:transparent;padding:2px 4px;font-size:15px;min-height:0}
+.alr .mu{white-space:nowrap}
+.alr input[type=range]{flex:1;min-width:60px;padding:0;height:4px;border:0;border-radius:4px;appearance:none;-webkit-appearance:none;background:linear-gradient(90deg,var(--pr) var(--p,60%),var(--bd) var(--p,60%));min-height:0;cursor:pointer}
+.alr input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--pr)}
+.alr input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--pr)}
+.alr #vv{font-family:var(--mono);font-size:11.5px;min-width:56px;text-align:right}
+.alr #vt{padding:4px 10px;font-size:12px;min-height:0}
 /* El HTML generado por la lógica usa estilos en línea con var(--au): se conservan */
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
@@ -208,7 +216,8 @@ tr:hover td{background:var(--pn2)}
   <div class="legend"><span><i style="background:#E0B84F"></i>EMA 20</span><span><i style="background:#3B82F6"></i>EMA 50</span><span><i style="background:#A78BFA"></i>EMA 200</span><span><i class="d" style="border-color:#10B981"></i>Soporte</span><span><i class="d" style="border-color:#EF4444"></i>Resistencia</span><span><i class="d" style="border-color:#E0B84F"></i>Fibonacci</span><span class="up">▲ C</span><span class="dn">▼ V</span><span>Señales de confluencia</span></div>
  </section>
  <aside class="side">
-  <div class="c hero" data-t="s"><h2>Última señal</h2><div id="sg"></div></div>
+  <div class="c hero" data-t="s"><h2>Última señal</h2><div id="sg"></div>
+   <div class="alr" title="Volumen del pitido cuando aparece una señal"><button id="vm" title="Silenciar / activar">🔔</button><span class="mu">Volumen alerta</span><input type="range" id="vol" min="0" max="100" step="5" value="60"><b id="vv">60%</b><button id="vt">Probar</button></div></div>
   <div class="c" data-t="a"><h2>Sesgo del mercado</h2><div id="bi"></div></div>
   <div class="c" data-t="s"><h2>Calculadora de posición</h2>
    <div class="calc">
@@ -326,7 +335,17 @@ function pos(){const g=S.at(-1);if(!g){$('ps').innerHTML='';return}
 
 /* ---------- Alertas ---------- */
 let AC;addEventListener('pointerdown',()=>{try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume();navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}});
-function beep(){try{navigator.vibrate&&navigator.vibrate([250,100,250]);if(!AC)return;const o=AC.createOscillator();o.connect(AC.destination);o.frequency.value=880;o.start();o.stop(AC.currentTime+.25)}catch(e){}}
+let VOL=(()=>{try{const v=localStorage.getItem('vol');return v===null?.6:+v}catch(e){return .6}})();
+function beep(){try{navigator.vibrate&&navigator.vibrate([250,100,250]);if(!AC||VOL<=0)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();
+ o.type='sine';o.frequency.value=880;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(.0002,VOL),t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.3);
+ o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+.32)}catch(e){}}
+/* ---------- Control de volumen de la alerta ---------- */
+function volUI(){const v=Math.round(VOL*100);$('vol').value=v;$('vv').textContent=v?v+'%':'Silencio';$('vm').textContent=v?'🔔':'🔕';$('vol').style.setProperty('--p',v+'%')}
+$('vol').oninput=e=>{VOL=+e.target.value/100;try{localStorage.setItem('vol',VOL)}catch(er){}volUI()};
+$('vol').onchange=()=>beep();
+$('vt').onclick=()=>{try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}beep()};
+let VOL0=.6;$('vm').onclick=()=>{if(VOL>0){VOL0=VOL;VOL=0}else VOL=VOL0||.6;try{localStorage.setItem('vol',VOL)}catch(er){}volUI()};
+volUI();
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',3500)}
 
 /* ---------- Datos reales desde el backend (si falla, usa demo) ---------- */
@@ -478,8 +497,11 @@ function label(){if($('src').textContent.startsWith('CSV'))return;
 async function basis(){if(SRC!=='gc'||!data.length)return;try{
  const t=+tf<=60?tf:60,r=await fetch('/api/gc?tf='+t);if(!r.ok)throw 0;const j=await r.json();
  const m=new Map(data.map(x=>[x.time,x])),df=[];
- j.candles.forEach(c=>{const p=m.get(c.time);if(p){df.push(c.open-(p.open-APP));if(t==tf)df.push(c.close-(p.close-APP))}});
- if(df.length<4)throw 0;const v=df.slice(-60).sort((a,b)=>a-b),med=v[v.length>>1];
+ const lastT=(j.candles.at(-1)||{}).time||0,rec=[];
+ j.candles.forEach(c=>{const p=m.get(c.time);if(p){const d1=c.open-(p.open-APP),d2=t==tf?c.close-(p.close-APP):null;df.push(d1);if(d2!==null)df.push(d2);
+  if(c.time>=lastT-3*3600){rec.push(d1);if(d2!==null)rec.push(d2)}}});
+ if(df.length<4)throw 0;/* usa solo la diferencia reciente (últimas ~3 h): la base GC−PAXG cambia durante el día */
+ const v=(rec.length>=4?rec:df.slice(-12)).sort((a,b)=>a-b),med=v[v.length>>1];
  OFF=med;offOK=true;offErr=false;offT=Date.now();try{localStorage.setItem('off',OFF)}catch(e){}
  applyOff();label();render()
  }catch(e){offOK=false;offErr=true;label();if(OFF===null)toast('No pude leer GC1! ahora: muestro PAXG sin ajuste')}}
