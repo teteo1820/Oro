@@ -176,6 +176,14 @@ tr:hover td{background:var(--pn2)}
 .alr input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--pr)}
 .alr #vv{font-family:var(--mono);font-size:11.5px;min-width:56px;text-align:right}
 .alr #vt{padding:4px 10px;font-size:12px;min-height:0}
+.bset{display:grid;gap:6px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--gr)}
+.ck{display:flex;align-items:center;gap:8px;margin:0;font-size:12.5px;color:var(--tx);cursor:pointer}
+.ck input{width:16px;height:16px;min-height:0;accent-color:var(--pr);margin:0}
+.bsr{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}.bsr label{margin:0;flex:1;min-width:110px}.bsr select,.bsr input{margin-top:3px}
+.bsr button{flex:1;font-size:12.5px}
+.kps{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.kp{background:var(--pn2);border:1px solid var(--bd);border-radius:8px;padding:7px 9px}.kp span{display:block;font-size:10.5px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}.kp b{font-family:var(--mono);font-size:14px}
+.bt2 th{font-size:10.5px;color:var(--mu);font-weight:600;text-transform:uppercase;letter-spacing:.05em}.bt2 td:not(:first-child),.bt2 th:not(:first-child){text-align:right;font-family:var(--mono)}
 /* El HTML generado por la lógica usa estilos en línea con var(--au): se conservan */
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
@@ -230,7 +238,16 @@ tr:hover td{background:var(--pn2)}
 </main>
 
 <section class="g3">
- <div class="c" data-t="a"><h2>Backtesting (R:R 1:2)</h2><div id="bt"></div><svg id="eq" viewBox="0 0 300 80" style="width:100%;height:80px;margin-top:8px"></svg></div>
+ <div class="c" data-t="a"><h2>Estrategia y backtesting</h2>
+  <div class="bset">
+   <label class="ck"><input type="checkbox" id="fAsia"> Evitar sesión de Asia <span class="mu">(1m–15m)</span></label>
+   <label class="ck"><input type="checkbox" id="fHtf"> Solo a favor de la temporalidad mayor</label>
+   <label class="ck"><input type="checkbox" id="fAdx"> Evitar mercado lateral <span class="mu">(ADX &lt; 20)</span></label>
+   <label class="ck"><input type="checkbox" id="fPart"> Cerrar 50% en +1R y stop a la entrada</label>
+   <div class="bsr"><label>R:R<select id="fRR"><option value="1.5">1:1.5</option><option value="2">1:2</option><option value="3">1:3</option></select></label>
+   <label>Costo/oper. (pts)<input id="fCost" type="number" step=".05" min="0"></label></div>
+   <div class="bsr"><button id="bhl" title="Probar la estrategia con ~2 meses de oro real">📚 Historial largo</button><button id="bhc" style="display:none">↩ Datos del gráfico</button></div>
+  </div><div id="bt"></div><svg id="eq" viewBox="0 0 300 80" style="width:100%;height:80px;margin-top:8px"></svg></div>
  <div class="c" data-t="a"><h2>Noticias de alto impacto</h2><div id="nw"></div></div>
  <div class="c" data-t="d"><h2>Diario de operaciones</h2>
   <div class="jf"><select id="jd"><option value="1">Compra</option><option value="-1">Venta</option></select><input id="je" type="number" step=".1" placeholder="Entrada"><input id="jx" type="number" step=".1" placeholder="Salida"><input id="jz" type="number" value="1" step=".1" title="Contratos"><button id="ja" title="Agregar operación">+</button></div>
@@ -265,8 +282,17 @@ function macd(c){const m=ema(c,12).map((x,i)=>x-ema(c,26)[i]);return m}
 function macdH(c){const e12=ema(c,12),e26=ema(c,26),m=e12.map((x,i)=>x-e26[i]),s=ema(m,9);return m.map((x,i)=>x-s[i])}
 function bbMid(c,n=20){return c.map((_,i)=>i<n?c[i]:c.slice(i-n+1,i+1).reduce((a,b)=>a+b)/n)}
 
+/* ---------- Ajustes de estrategia (filtros y gestión), guardados en el navegador ---------- */
+const STR=Object.assign({noAsia:true,htf:false,adx:false,part:false,rr:2,cost:.3},(()=>{try{return JSON.parse(localStorage.getItem('str')||'{}')}catch(e){return{}}})());
+function ADX(d,n=14){const L=d.length,o=Array(L).fill(0);let tr=0,pd=0,md=0,adx=0;for(let i=1;i<L;i++){const u=d[i].high-d[i-1].high,w=d[i-1].low-d[i].low,t=Math.max(d[i].high-d[i].low,Math.abs(d[i].high-d[i-1].close),Math.abs(d[i].low-d[i-1].close)),P=u>w&&u>0?u:0,M=w>u&&w>0?w:0;
+ if(i<=n){tr+=t;pd+=P;md+=M}else{tr=tr-tr/n+t;pd=pd-pd/n+P;md=md-md/n+M}const a=tr?100*pd/tr:0,b=tr?100*md/tr:0,dx=a+b?100*Math.abs(a-b)/(a+b):0;adx=i<2*n?(adx*(i-1)+dx)/i:(adx*(n-1)+dx)/n;o[i]=adx}return o}
+/* tendencia de la temporalidad mayor SIN mirar el futuro: usa la última vela mayor ya cerrada */
+function HTF(d,sec,k){const S2=sec*k,b=[],idx=[];for(const x of d){const t=Math.floor(x.time/S2)*S2,l=b.at(-1);if(l&&l.time===t)l.close=x.close;else b.push({time:t,close:x.close});idx.push(b.length-1)}
+ const c=b.map(x=>x.close),e1=ema(c,20),e2=ema(c,50);return idx.map(j=>j>0?(e1[j-1]>e2[j-1]?1:-1):0)}
+const UPKS={1:5,5:3,15:4,60:4,240:6,1440:5};
 /* ---------- Señales por confluencia (5 factores) ---------- */
 function signals(d,min){const c=d.map(x=>x.close),e20=ema(c,20),e50=ema(c,50),e200=ema(c,200),R=rsi(c),A=atr(d),H=macdH(c),B=bbMid(c),out=[];let last=-99;
+ const X=STR.adx?ADX(d):null,T=STR.htf&&UPKS[tf]?HTF(d,tf*60,UPKS[tf]):null,RR=+STR.rr||2;
  for(let i=210;i<d.length;i++){if(i-last<6)continue;let b=0,s=0;
   if(e20[i]>e50[i]&&c[i]>e200[i])b++;if(e20[i]<e50[i]&&c[i]<e200[i])s++;           // tendencia EMA
   if(R[i]>50&&R[i]<70&&R[i]>R[i-1])b++;if(R[i]<50&&R[i]>30&&R[i]<R[i-1])s++;       // RSI momentum
@@ -274,16 +300,31 @@ function signals(d,min){const c=d.map(x=>x.close),e20=ema(c,20),e50=ema(c,50),e2
   if(c[i]>B[i])b++;if(c[i]<B[i])s++;                                               // Bollinger (media)
   const w=d.slice(i-10,i);if(c[i]>Math.max(...w.map(q=>q.high)))b++;if(c[i]<Math.min(...w.map(q=>q.low)))s++; // BOS
   const dir=b>=min&&b>s?1:s>=min&&s>b?-1:0;if(!dir)continue;
+  const h=new Date(d[i].time*1000).getUTCHours();
+  if(STR.noAsia&&tf<=15&&(h<7||h>=20))continue;   // filtro: sesión de Asia
+  if(X&&X[i]<20)continue;                          // filtro: mercado lateral (ADX < 20)
+  if(T&&T[i]!==dir)continue;                       // filtro: a favor de la temporalidad mayor
   const rk=1.5*A[i],e=c[i];last=i;
-  out.push({i,time:d[i].time,dir,entry:e,sl:e-dir*rk,tp1:e+dir*2*rk,tp2:e+dir*3*rk,risk:rk,score:Math.max(b,s)})}
+  out.push({i,time:d[i].time,dir,entry:e,sl:e-dir*rk,tp1:e+dir*RR*rk,tp2:e+dir*(RR+1)*rk,risk:rk,score:Math.max(b,s),h})}
  return out}
 
-/* ---------- Backtest: SL = -1R, TP1 = +2R (conservador: si toca ambos en una vela, pierde) ---------- */
-function backtest(d,sg){const R=[];sg.forEach(g=>{for(let j=g.i+1;j<Math.min(d.length,g.i+300);j++){const x=d[j],hitSL=g.dir>0?x.low<=g.sl:x.high>=g.sl,hitTP=g.dir>0?x.high>=g.tp1:x.low<=g.tp1;
-  if(hitSL){R.push(-1);break}if(hitTP){R.push(2);break}}});
- let eq=0,pk=0,dd=0;const cur=[0];R.forEach(r=>{eq+=r;cur.push(eq);pk=Math.max(pk,eq);dd=Math.max(dd,pk-eq)});
- const w=R.filter(r=>r>0).length,gp=w*2,gl=R.length-w;
- return{n:R.length,wr:R.length?w/R.length*100:0,pf:gl?gp/gl:0,dd,tot:eq,cur}}
+/* ---------- Backtest: costos incluidos, gestión opcional (parcial en +1R y stop a la entrada) ----------
+   Conservador: si en una misma vela toca stop y objetivo, cuenta como pérdida. */
+function backtest(d,sg){const RR=+STR.rr||2,tr=[];sg.forEach(g=>{const sl=g.entry-g.dir*g.risk,tp=g.entry+g.dir*RR*g.risk,b1=g.entry+g.dir*g.risk;let res=null,be=false;
+  for(let j=g.i+1;j<Math.min(d.length,g.i+300);j++){const x=d[j],stop=be?g.entry:sl,hs=g.dir>0?x.low<=stop:x.high>=stop,ht=g.dir>0?x.high>=tp:x.low<=tp;
+   if(hs){res=STR.part&&be?.5:-1;break}if(ht){res=STR.part?.5+.5*RR:RR;break}if(STR.part&&!be&&(g.dir>0?x.high>=b1:x.low<=b1))be=true}
+  if(res!==null)tr.push({r:res-(+STR.cost||0)/g.risk,h:g.h??new Date(d[g.i].time*1000).getUTCHours(),dir:g.dir,i:g.i})});
+ const st=a=>{const n=a.length,w=a.filter(t=>t.r>0).length,sum=a.reduce((s,t)=>s+t.r,0),gp=a.filter(t=>t.r>0).reduce((s,t)=>s+t.r,0),gl=-a.filter(t=>t.r<0).reduce((s,t)=>s+t.r,0);return{n,wr:n?w/n*100:0,exp:n?sum/n:0,pf:gl?gp/gl:0,tot:sum}};
+ let eq=0,pk=0,dd=0;const cur=[0];tr.forEach(t=>{eq+=t.r;cur.push(eq);pk=Math.max(pk,eq);dd=Math.max(dd,pk-eq)});
+ const cut=Math.floor(d.length*.7);
+ return{...st(tr),dd,cur,asia:st(tr.filter(t=>t.h<7||t.h>=20)),lon:st(tr.filter(t=>t.h>=7&&t.h<13)),ny:st(tr.filter(t=>t.h>=13&&t.h<20)),
+  buy:st(tr.filter(t=>t.dir>0)),sell:st(tr.filter(t=>t.dir<0)),ins:st(tr.filter(t=>t.i<cut)),oos:st(tr.filter(t=>t.i>=cut)),days:d.length>1?(d.at(-1).time-d[0].time)/86400:0}}
+function btHTML(B,lbl){const RR=+STR.rr||2,be=STR.part?null:100/(1+RR),cR=v=>`<b class="${v>0?'up':v<0?'dn':''}">${v>0?'+':''}${f(v,2)} R</b>`,tile=(k,v)=>`<div class="kp"><span>${k}</span><b>${v}</b></div>`;
+ const row=(k,x)=>`<tr><td>${k}</td><td>${x.n}</td><td>${x.n?f(x.wr,0)+'%':'—'}</td><td>${x.n?cR(x.exp):'—'}</td></tr>`;
+ return `<div class="mu" style="font-size:11.5px;margin-bottom:8px">${lbl} · ${f(B.days,0)} días · costo ${f(+STR.cost,2)} pts/oper. incluido</div>
+ <div class="kps">${tile('Operaciones',B.n)}${tile('Win rate',f(B.wr,1)+'%')}${tile('Por operación',cR(B.exp))}${tile('Profit factor',f(B.pf))}${tile('Drawdown',f(B.dd,1)+' R')}${tile('Resultado',cR(B.tot))}</div>
+ <table class="bt2"><tr><th></th><th>Oper.</th><th>Acierto</th><th>Por oper.</th></tr>${row('Asia',B.asia)}${row('Londres',B.lon)}${row('Nueva York',B.ny)}${row('Compras',B.buy)}${row('Ventas',B.sell)}${row('Primer 70%',B.ins)}${row('Último 30% (prueba)',B.oos)}</table>
+ <div class="mu" style="font-size:11px;margin-top:6px">${STR.part?'Con parcial en +1R el acierto sube, pero cada ganancia es menor: mira «Por operación».':`Con R:R 1:${RR} necesitas ~${f(be,0)}% de aciertos para no perder.`} Si «Último 30%» empeora mucho frente a «Primer 70%», la mejora puede ser casualidad.</div>`}
 
 /* ---------- Niveles ---------- */
 function levels(d){const hi=[],lo=[];for(let i=5;i<d.length-5;i++){let h=1,l=1;for(let k=1;k<=5;k++){if(d[i].high<=d[i-k].high||d[i].high<=d[i+k].high)h=0;if(d[i].low>=d[i-k].low||d[i].low>=d[i+k].low)l=0}if(h)hi.push(d[i].high);if(l)lo.push(d[i].low)}
@@ -314,16 +355,15 @@ function render(){
  // Señal
  const g=S.at(-1);
  $('sg').innerHTML=g?`<div class="big ${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'} <span class="mu" style="font-size:12px">${g.score}/5 · hace ${n-g.i} velas</span></div>
- ${[['Entrada',g.entry],['Stop loss',g.sl],['TP1 (1:2)',g.tp1],['TP2 (1:3)',g.tp2]].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${f(b)}</b></div>`).join('')}`:'<span class="mu">Sin señales con este filtro.</span>';
+ ${[['Entrada',g.entry],['Stop loss',g.sl],['TP1 (1:'+(+STR.rr||2)+')',g.tp1],['TP2 (1:'+((+STR.rr||2)+1)+')',g.tp2]].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${f(b)}</b></div>`).join('')}`:'<span class="mu">Sin señales con este filtro.</span>';
  // Sesgo
  const up=e20[n]>e50[n]&&e50[n]>e200[n],dn=e20[n]<e50[n]&&e50[n]<e200[n],str=Math.min(100,Math.abs(e20[n]-e50[n])/A[n]*50),av=A.slice(-100).reduce((a,b)=>a+b)/100,vr=A[n]/av;
  const h=new Date().getUTCHours(),ses=h<7?'Asia':h<12?'Londres':h<16?'Londres + Nueva York':h<21?'Nueva York':'Asia';
  $('bi').innerHTML=[['Tendencia',up?'<span class="up">Alcista</span>':dn?'<span class="dn">Bajista</span>':'Lateral'],['Fuerza',f(str,0)+'/100'],['ATR (14)',f(A[n])],['Volatilidad',vr>1.25?'Alta':vr<.8?'Baja':'Normal'],['Sesión activa (UTC)',ses],['RSI',f(rsi(c)[n],1)]].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${b}</b></div>`).join('');
  pos();strip();predictUI();
  // Backtest
- const B=backtest(data,S);
- $('bt').innerHTML=[['Operaciones',B.n],['Win rate',f(B.wr,1)+'%'],['Profit factor',f(B.pf)],['Drawdown máx.',f(B.dd,1)+' R'],['Resultado',f(B.tot,1)+' R']].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${b}</b></div>`).join('')+
-  `<div class="mu" style="font-size:11px;margin-top:6px">Con R:R 1:2 el punto de equilibrio es ~33% de aciertos. Resultado real, sin ajustes: ${B.wr>=70?'supera':'no alcanza'} el objetivo de 70%.</div>`;
+ const B=BH?BH.B:backtest(data,S);
+ $('bt').innerHTML=btHTML(B,BH?BH.lbl:'Datos del gráfico ('+(TFN[tf]||tf)+')');
  const mx=Math.max(...B.cur,1),mn=Math.min(...B.cur,0),pts=B.cur.map((v,i)=>`${i/(Math.max(B.cur.length-1,1))*300},${75-(v-mn)/((mx-mn)||1)*70}`).join(' ');
  $('eq').innerHTML=`<polyline points="${pts}" fill="none" stroke="${V('--au')}" stroke-width="1.5"/>`;
  // Alerta
@@ -395,9 +435,13 @@ function sc(F,i){const{c,e20,e50,e200,R,H,A,B}=F,y=c.slice(i-19,i+1),m=y.reduce(
  [Math.max(-1,Math.min(1,sl*20/A[i])),'Momentum de 20 velas '+(sl>0?'al alza':'a la baja')],
  [c[i]>B[i]?.5:-.5,'Precio '+(c[i]>B[i]?'sobre':'bajo')+' media Bollinger']];
  return{s:fs.reduce((a,x)=>a+x[0],0)/5.5,fs}}
-function hist(F){let w=0,n=0;const L=data.length;for(let i=Math.max(210,L-700);i<L-HN;i++){const s=sc(F,i).s;if(Math.abs(s)<.25)continue;n++;if(Math.sign(data[i+HN].close-data[i].close)===Math.sign(s))w++}return{n,wr:n?w/n*100:0}}
+function hist(F){let w=0,n=0;const L=data.length,cs=[];for(let i=Math.max(210,L-700);i<L-HN;i++){const s=sc(F,i).s;if(Math.abs(s)<.25)continue;n++;const ok=Math.sign(data[i+HN].close-data[i].close)===Math.sign(s);if(ok)w++;cs.push([s,ok])}return{n,wr:n?w/n*100:0,cs}}
+/* confianza calibrada: % de aciertos real de lecturas parecidas (misma dirección y fuerza similar) */
+function calib(h,s){if(Math.abs(s)<.25)return{c:null,n:0,k:''};const sim=h.cs.filter(([v])=>Math.sign(v)===Math.sign(s)&&Math.abs(Math.abs(v)-Math.abs(s))<=.15);
+ if(sim.length>=20)return{c:sim.filter(x=>x[1]).length/sim.length*100,n:sim.length,k:'parecidos'};const same=h.cs.filter(([v])=>Math.sign(v)===Math.sign(s));
+ return same.length>=20?{c:same.filter(x=>x[1]).length/same.length*100,n:same.length,k:'de la misma dirección'}:{c:null,n:same.length,k:''}}
 function predict(){const F=fx(),L=data.length-1,{s,fs}=sc(F,L),A=F.A[L],p=data[L].close,dir=Math.abs(s)<.25?0:Math.sign(s);
- return{dir,s,fs,A,p,h:hist(F),conf:Math.min(75,50+Math.abs(s)*30),mv:A*Math.sqrt(HN),t1:p+dir*.5*A*Math.sqrt(HN),t2:p+dir*A*Math.sqrt(HN),mk:mkey(),tf,at:Date.now(),hi:higher()}}
+ const HH=hist(F),CB=calib(HH,s);return{dir,s,fs,A,p,h:HH,cb:CB,conf:CB.c===null?50:CB.c,mv:A*Math.sqrt(HN),t1:p+dir*.5*A*Math.sqrt(HN),t2:p+dir*A*Math.sqrt(HN),mk:mkey(),tf,at:Date.now(),hi:higher()}}
 
 /* ---------- Mercado analizado y confirmación en temporalidad mayor ---------- */
 const TFN={1:'1m',5:'5m',15:'15m',60:'1h',240:'4h',1440:'1D',7200:'5D',10080:'1S'},UPK={1:5,5:3,15:4,60:4,240:6,1440:5};
@@ -429,7 +473,7 @@ function manage(){let ch=0;const m=+$('mu').value,cur=mkey();T.forEach(o=>{o.mk=
  $('pa').textContent=ev.length?`Predicciones evaluadas en ${mname(cur)}: ${ok}/${ev.length} aciertos (${f(ok/ev.length*100,0)}%)`:`Predicciones evaluadas en ${mname(cur)}: aún ninguna`}
 $('op').onclick=e=>{const i=e.target.dataset.c;if(i==null)return;const o=T[i];if(o.mk!==mkey())return;const l=data.at(-1).close;J.push({d:o.d,e:o.e,x:l,p:(l-o.e)*o.d*+$('mu').value});T.splice(i,1);sv();jr();manage()};
 function sheet(){const P=window.P,u=P.dir>0,d=P.dir<0,tm=HN*tf,hz=tm>=1440?f(tm/1440,1)+' días':tm>=60?f(tm/60,1)+' h':tm+' min';
- $('pb').innerHTML=`<div class="big ${u?'up':d?'dn':''}">${u?'▲ ALCISTA':d?'▼ BAJISTA':'◆ NEUTRAL'} <span class="mu" style="font-size:13px">confianza ${f(P.conf,0)}%</span></div>
+ $('pb').innerHTML=`<div class="big ${u?'up':d?'dn':''}">${u?'▲ ALCISTA':d?'▼ BAJISTA':'◆ NEUTRAL'} <span class="mu" style="font-size:13px">${P.cb&&P.cb.c!==null?`confianza ${f(P.conf,0)}% <span style="font-size:11px">(real, ${P.cb.n} casos ${P.cb.k})</span>`:'confianza sin datos suficientes'}</span></div>
  <div class="mu" style="font-size:12px">Mercado analizado: <b style="color:var(--tx)">${esc(mname(P.mk))}</b> · ${TFN[P.tf]||P.tf+'m'} · actualizado ${new Date(P.at).toLocaleTimeString()}</div>
  <div class="mu" style="font-size:12px">Próximas ${HN} velas (≈ ${hz}) · Precio al calcular ${f(P.p)} · <span id="pnx"></span> <a href="#" id="pnow">🔄 actualizar ahora</a></div>
  ${P.hi?`<div class="row"><span class="mu">Confirmación ${P.hi.tf}</span><b class="${P.hi.dir>0?'up':P.hi.dir<0?'dn':''}">${P.hi.dir>0?'▲ alcista':P.hi.dir<0?'▼ bajista':'◆ neutral'}${P.dir&&P.hi.dir?(P.hi.dir===P.dir?' · a favor':' · en contra'):''}</b></div>${P.dir&&P.hi.dir&&P.hi.dir!==P.dir?`<div class="warn" style="margin:6px 0">⚠️ La predicción va contra la tendencia de ${P.hi.tf}: más riesgo.</div>`:''}`:''}
@@ -441,7 +485,7 @@ function sheet(){const P=window.P,u=P.dir>0,d=P.dir<0,tm=HN*tf,hz=tm>=1440?f(tm/
 let PK='',PD=null,PT=0;const PEVERY=300000;
 function predictUI(force){const key0=mkey()+'|'+tf;let P=window.P;
  if(force===true||!P||key0!==PK||Date.now()-PT>=PEVERY){P=predict();PT=Date.now();window.P=P}
-proj(P);$('fab').textContent=`🔮 ${TFN[tf]||tf} ${P.dir>0?'▲':P.dir<0?'▼':'◆'} ${f(P.conf,0)}%`;
+proj(P);$('fab').textContent=`🔮 ${TFN[tf]||tf} ${P.dir>0?'▲':P.dir<0?'▼':'◆'} ${P.dir&&P.cb&&P.cb.c!==null?f(P.conf,0)+'%':''}`.trim();
  const key=P.mk+'|'+tf;if(key!==PK){PK=key;PD=P.dir}else if(P.dir!==PD){PD=P.dir;toast(`🔮 ${mname(P.mk)} ${TFN[tf]||tf}: la predicción cambió a ${P.dir>0?'▲ ALCISTA':P.dir<0?'▼ BAJISTA':'◆ NEUTRAL'}`)}manage();if($('pm').classList.contains('on'))sheet()}
 function nextP(){const e=$('pnx');if(!e)return;const r=Math.max(0,PEVERY-(Date.now()-PT)),mm=Math.floor(r/60000),ss=Math.floor(r%60000/1000);e.textContent=`próxima en ${mm}:${String(ss).padStart(2,'0')}`}
 setInterval(()=>{if($('pm').classList.contains('on'))nextP();if(window.P&&Date.now()-PT>=PEVERY&&data.length)predictUI()},1000);
@@ -551,6 +595,23 @@ applyClean();
 /* ---------- Cotización en la barra superior (solo visual) ---------- */
 setInterval(()=>{try{if(!data.length)return;const l=data.at(-1),d0=data.find(x=>x.time>=l.time-86400)||data[0],ch=l.close-d0.open,pc=ch/d0.open*100;
  $('qp').textContent=f(l.close);const q=$('qc');q.textContent=`${ch>=0?'+':''}${f(ch)} (${ch>=0?'+':''}${f(pc)}%)`;q.className='qc '+(ch>=0?'up':'dn')}catch(e){}},1000);
+/* ---------- Panel de estrategia e historial largo ---------- */
+let BH=null;
+function saveStr(){try{localStorage.setItem('str',JSON.stringify(STR))}catch(e){}}
+function strUI(){$('fAsia').checked=STR.noAsia;$('fHtf').checked=STR.htf;$('fAdx').checked=STR.adx;$('fPart').checked=STR.part;$('fRR').value=String(STR.rr);$('fCost').value=STR.cost}
+function strChanged(){STR.noAsia=$('fAsia').checked;STR.htf=$('fHtf').checked;STR.adx=$('fAdx').checked;STR.part=$('fPart').checked;STR.rr=+$('fRR').value;STR.cost=Math.max(0,+$('fCost').value||0);saveStr();
+ if(BH)BH.B=backtest(BH.d,signals(BH.d,minS));render()}
+['fAsia','fHtf','fAdx','fPart','fRR','fCost'].forEach(i=>$(i).onchange=strChanged);strUI();
+async function longHist(){const IVB={1:'1m',5:'5m',15:'15m',60:'1h',240:'4h',1440:'1d'}[tf];let d=null,lbl='';
+ try{let end=Date.now(),out=[];for(let k=0;k<4;k++){const r=await tmo(fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=${IVB}&limit=1500&endTime=${end}`),8000);if(!r.ok)throw 0;const j=await r.json();if(!j.length)break;out=j.concat(out);end=j[0][0]-1}
+  const seen=new Set();d=out.filter(x=>!seen.has(x[0])&&seen.add(x[0])).map(x=>({time:x[0]/1000,open:+x[1],high:+x[2],low:+x[3],close:+x[4],volume:+x[5]}));lbl='Historial largo · XAU/USDT oro spot ('+IVB+')'}
+ catch(e){try{const r=await fetch('/api/gc?n=6000&tf='+tf);if(!r.ok)throw 0;d=(await r.json()).candles;lbl='Historial largo · GC=F ('+IVB+')'}catch(e2){d=null}}
+ return d&&d.length>300?{d,lbl}:null}
+$('bhl').onclick=async()=>{const b=$('bhl');b.disabled=true;b.textContent='⏳ Descargando historial…';const h=await longHist();b.disabled=false;b.textContent='📚 Historial largo';
+ if(!h){toast('No pude descargar el historial largo ahora');return}BH={...h,tf,B:backtest(h.d,signals(h.d,minS))};$('bhc').style.display='';render()};
+$('bhc').onclick=()=>{BH=null;$('bhc').style.display='none';render()};
+/* el historial largo es de la temporalidad elegida: al cambiarla, vuelve a los datos del gráfico */
+$('tfs').addEventListener('click',()=>{if(BH){BH=null;$('bhc').style.display='none'}});
 /* ---------- Inicio ---------- */
 try{const t=localStorage.getItem('th');if(t)document.documentElement.dataset.theme=t}catch(e){}
 setInterval(()=>$('clock').textContent=new Date().toUTCString().slice(17,25)+' UTC',1000);

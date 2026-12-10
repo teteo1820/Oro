@@ -101,22 +101,28 @@ for _p in STATIC:
 _gc_cache: dict = {}
 
 @app.get("/api/gc")
-def gc(tf: str = "15"):
-    """Velas de GC=F (Yahoo Finance, ~10 min de retraso). Solo para calcular la base GC - PAXG."""
-    if tf not in ("1", "5", "15", "60"):
-        raise HTTPException(400, "tf debe ser 1, 5, 15 o 60")
+def gc(tf: str = "15", n: int = 400):
+    """Velas de GC=F (Yahoo Finance, ~10 min de retraso): base GC - PAXG e historial largo para backtesting."""
+    if tf not in ("1", "5", "15", "60", "240", "1440"):
+        raise HTTPException(400, "tf debe ser 1, 5, 15, 60, 240 o 1440")
+    n = max(50, min(int(n), 6000))
     hit = _gc_cache.get(tf)
-    if hit and time.time() - hit[0] < 240:
-        return hit[1]
-    try:
-        data, symbol = from_yahoo(tf)
-    except Exception as e:
-        if hit:
-            return hit[1]
-        raise HTTPException(502, f"Error leyendo GC=F: {e}")
-    payload = {"symbol": symbol, "candles": data[-400:]}
-    _gc_cache[tf] = (time.time(), payload)
-    return payload
+    if not (hit and time.time() - hit[0] < 240):
+        try:
+            interval, period, _ = TF[tf]
+            df = yf.Ticker("GC=F").history(period=period, interval=interval)
+            if df.empty:
+                raise ValueError("sin datos")
+            if tf == "240":
+                df = df.resample("4h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+            data = [{"time": int(ts.timestamp()), "open": float(r.Open), "high": float(r.High), "low": float(r.Low),
+                     "close": float(r.Close), "volume": float(r.Volume)} for ts, r in df.iterrows()]
+            hit = (time.time(), data)
+            _gc_cache[tf] = hit
+        except Exception as e:
+            if not hit:
+                raise HTTPException(502, f"Error leyendo GC=F: {e}")
+    return {"symbol": "GC=F", "candles": hit[1][-n:]}
 
 
 # =====================================================================
