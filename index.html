@@ -184,6 +184,13 @@ tr:hover td{background:var(--pn2)}
 .kps{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
 .kp{background:var(--pn2);border:1px solid var(--bd);border-radius:8px;padding:7px 9px}.kp span{display:block;font-size:10.5px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}.kp b{font-family:var(--mono);font-size:14px}
 .bt2 th{font-size:10.5px;color:var(--mu);font-weight:600;text-transform:uppercase;letter-spacing:.05em}.bt2 td:not(:first-child),.bt2 th:not(:first-child){text-align:right;font-family:var(--mono)}
+.qbar{display:flex;align-items:center;gap:8px;margin:4px 0 6px;padding:6px 10px;border-radius:8px;font-size:12.5px;background:var(--pn2);border:1px solid var(--bd)}
+.qbar b{letter-spacing:2px;font-size:14px}.qbar.q3{border-color:rgba(16,185,129,.5);background:rgba(16,185,129,.08)}.qbar.q3 b{color:var(--up)}.qbar.q2 b{color:var(--au)}.qbar.q1 b{color:var(--mu2)}
+.qck{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;font-size:11px;margin-bottom:6px}
+.qs3{color:var(--up);letter-spacing:1px}.qs2{color:var(--au);letter-spacing:1px}.qs1{color:var(--mu2);letter-spacing:1px}
+.alr2{display:grid;gap:8px;margin-top:8px}.alr2 label{margin:0}.alr2 select{margin-top:3px}
+#aNot{font-size:12.5px}#aNot.ok{border-color:rgba(16,185,129,.5);color:var(--up)}
+@media(max-width:999px){.qck{grid-template-columns:1fr}}
 /* El HTML generado por la lógica usa estilos en línea con var(--au): se conservan */
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
@@ -225,7 +232,10 @@ tr:hover td{background:var(--pn2)}
  </section>
  <aside class="side">
   <div class="c hero" data-t="s"><h2>Última señal</h2><div id="sg"></div>
-   <div class="alr" title="Volumen del pitido cuando aparece una señal"><button id="vm" title="Silenciar / activar">🔔</button><span class="mu">Volumen alerta</span><input type="range" id="vol" min="0" max="100" step="5" value="60"><b id="vv">60%</b><button id="vt">Probar</button></div></div>
+   <div class="alr" title="Volumen del pitido cuando aparece una señal"><button id="vm" title="Silenciar / activar">🔔</button><span class="mu">Volumen alerta</span><input type="range" id="vol" min="0" max="100" step="5" value="60"><b id="vv">60%</b><button id="vt">Probar</button></div>
+   <div class="alr2"><label>Avisarme de<select id="aMin"><option value="3">★★★ Solo excelentes</option><option value="2">★★ Buenas o mejores</option><option value="1">Todas las señales</option></select></label>
+    <label class="ck"><input type="checkbox" id="aClose"> Al cierre de la vela <span class="mu">(más fiable)</span></label>
+    <button id="aNot">🔔 Activar notificaciones</button></div></div>
   <div class="c" data-t="a"><h2>Sesgo del mercado</h2><div id="bi"></div></div>
   <div class="c" data-t="s"><h2>Calculadora de posición</h2>
    <div class="calc">
@@ -290,6 +300,16 @@ function ADX(d,n=14){const L=d.length,o=Array(L).fill(0);let tr=0,pd=0,md=0,adx=
 function HTF(d,sec,k){const S2=sec*k,b=[],idx=[];for(const x of d){const t=Math.floor(x.time/S2)*S2,l=b.at(-1);if(l&&l.time===t)l.close=x.close;else b.push({time:t,close:x.close});idx.push(b.length-1)}
  const c=b.map(x=>x.close),e1=ema(c,20),e2=ema(c,50);return idx.map(j=>j>0?(e1[j-1]>e2[j-1]?1:-1):0)}
 const UPKS={1:5,5:3,15:4,60:4,240:6,1440:5};
+/* ---------- Calidad de la entrada: 6 comprobaciones → estrellas ---------- */
+function quality(g){if(!g)return null;const d=data,i=g.i,A=atr(d)[i],T=UPKS[tf]?HTF(d,tf*60,UPKS[tf]):null,X=ADX(d),lv=levels(d),P=window.P,h=g.h??new Date(d[i].time*1000).getUTCHours();
+ const ck=[[g.score>=5,'Confluencia completa (5/5)'],
+  [!!T&&T[i]===g.dir,'A favor de la temporalidad mayor'],
+  [h>=7&&h<20,'Sesión de Londres o Nueva York'],
+  [X[i]>=20,'Mercado con tendencia (ADX ≥ 20)'],
+  [lv.some(([p])=>Math.abs(p-g.entry)<=.6*A),'Cerca de un nivel clave'],
+  [!!P&&P.dir===g.dir,'La predicción va a favor']];
+ const k=ck.filter(x=>x[0]).length,st=k>=5?3:k>=4?2:1;return{ck,k,st,lab:st===3?'Excelente':st===2?'Buena':'Débil'}}
+const stars=n=>'★'.repeat(n)+'☆'.repeat(3-n);
 /* ---------- Señales por confluencia (5 factores) ---------- */
 function signals(d,min){const c=d.map(x=>x.close),e20=ema(c,20),e50=ema(c,50),e200=ema(c,200),R=rsi(c),A=atr(d),H=macdH(c),B=bbMid(c),out=[];let last=-99;
  const X=STR.adx?ADX(d):null,T=STR.htf&&UPKS[tf]?HTF(d,tf*60,UPKS[tf]):null,RR=+STR.rr||2;
@@ -353,8 +373,10 @@ function render(){
  cs.setMarkers(CLEAN?[]:S.map(g=>({time:g.time,position:g.dir>0?'belowBar':'aboveBar',color:g.dir>0?'#10B981':'#EF4444',shape:g.dir>0?'arrowUp':'arrowDown',text:g.dir>0?'C':'V'})));
  lines.forEach(l=>cs.removePriceLine(l));lines=(CLEAN?[]:levels(data)).map(([p,t,col])=>cs.createPriceLine({price:p,color:col,lineWidth:1,lineStyle:2,axisLabelVisible:true,title:t}));
  // Señal
- const g=S.at(-1);
+ const g=S.at(-1),Q=quality(g);window.Q=Q;
  $('sg').innerHTML=g?`<div class="big ${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'} <span class="mu" style="font-size:12px">${g.score}/5 · hace ${n-g.i} velas</span></div>
+ <div class="qbar q${Q.st}"><b>${stars(Q.st)}</b> Entrada ${Q.lab.toLowerCase()} <span class="mu">(${Q.k}/6)</span></div>
+ <div class="qck">${Q.ck.map(([ok,t])=>`<span class="${ok?'up':'mu'}">${ok?'✔':'·'} ${t}</span>`).join('')}</div>
  ${[['Entrada',g.entry],['Stop loss',g.sl],['TP1 (1:'+(+STR.rr||2)+')',g.tp1],['TP2 (1:'+((+STR.rr||2)+1)+')',g.tp2]].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${f(b)}</b></div>`).join('')}`:'<span class="mu">Sin señales con este filtro.</span>';
  // Sesgo
  const up=e20[n]>e50[n]&&e50[n]>e200[n],dn=e20[n]<e50[n]&&e50[n]<e200[n],str=Math.min(100,Math.abs(e20[n]-e50[n])/A[n]*50),av=A.slice(-100).reduce((a,b)=>a+b)/100,vr=A[n]/av;
@@ -367,7 +389,7 @@ function render(){
  const mx=Math.max(...B.cur,1),mn=Math.min(...B.cur,0),pts=B.cur.map((v,i)=>`${i/(Math.max(B.cur.length-1,1))*300},${75-(v-mn)/((mx-mn)||1)*70}`).join(' ');
  $('eq').innerHTML=`<polyline points="${pts}" fill="none" stroke="${V('--au')}" stroke-width="1.5"/>`;
  // Alerta
- if(g&&g.i===n&&g.time!==alerted&&liveT){alerted=g.time;beep();toast((g.dir>0?'▲ COMPRA ':'▼ VENTA ')+f(g.entry))}
+ if(g&&g.i===(ALR.close?n-1:n)&&g.time!==alerted&&liveT&&!BH){alerted=g.time;if(Q.st>=ALR.min)entryAlert(g,Q)}
 }
 function pos(){const g=S.at(-1);if(!g){$('ps').innerHTML='';return}
  const risk=$('cap').value*$('rk').value/100,m=+$('mu').value,n=Math.floor(risk/(g.risk*m));
@@ -376,9 +398,9 @@ function pos(){const g=S.at(-1);if(!g){$('ps').innerHTML='';return}
 /* ---------- Alertas ---------- */
 let AC;addEventListener('pointerdown',()=>{try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume();navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}});
 let VOL=(()=>{try{const v=localStorage.getItem('vol');return v===null?.6:+v}catch(e){return .6}})();
-function beep(){try{navigator.vibrate&&navigator.vibrate([250,100,250]);if(!AC||VOL<=0)return;const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();
- o.type='sine';o.frequency.value=880;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(.0002,VOL),t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.3);
- o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+.32)}catch(e){}}
+function beep(rep=1,hz=880){try{navigator.vibrate&&navigator.vibrate(rep>1?[200,90,200,90,350]:[250,100,250]);if(!AC||VOL<=0)return;for(let k=0;k<rep;k++){const t=AC.currentTime+k*.38,o=AC.createOscillator(),g=AC.createGain();
+ o.type='sine';o.frequency.value=hz+(k?220:0);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(.0002,VOL),t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.3);
+ o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+.32)}}catch(e){}}
 /* ---------- Control de volumen de la alerta ---------- */
 function volUI(){const v=Math.round(VOL*100);$('vol').value=v;$('vv').textContent=v?v+'%':'Silencio';$('vm').textContent=v?'🔔':'🔕';$('vol').style.setProperty('--p',v+'%')}
 $('vol').oninput=e=>{VOL=+e.target.value/100;try{localStorage.setItem('vol',VOL)}catch(er){}volUI()};
@@ -421,7 +443,7 @@ $('ja').onclick=()=>{const d=+$('jd').value,e=+$('je').value,x=+$('jx').value,z=
 
 $('lk').onchange=e=>{$('lka').href=e.target.value;try{localStorage.setItem('lk',e.target.value)}catch(er){}};
 try{const v=localStorage.getItem('lk');if(v&&[...$('lk').options].some(o=>o.value===v)){$('lk').value=v;$('lka').href=v}}catch(e){}
-function strip(){const g=S.at(-1),e=$('strip');e.innerHTML=g?`<b class="${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'}</b><span>Entrada ${f(g.entry)}</span><span class="dn">SL ${f(g.sl)}</span><span class="up">TP1 ${f(g.tp1)}</span><span class="up">TP2 ${f(g.tp2)}</span>`:'<span class="mu">Sin señal activa</span>'}
+function strip(){const g=S.at(-1),e=$('strip');e.innerHTML=g?`<b class="${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'}</b>${window.Q?`<b class="qs${window.Q.st}">${stars(window.Q.st)}</b>`:''}<span>Entrada ${f(g.entry)}</span><span class="dn">SL ${f(g.sl)}</span><span class="up">TP1 ${f(g.tp1)}</span><span class="up">TP2 ${f(g.tp2)}</span>`:'<span class="mu">Sin señal activa</span>'}
 $('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k==='i'){openInf();return}document.body.dataset.tab=b.dataset.k;[...$('nav').children].forEach(x=>x.classList.toggle('on',x===b));scrollTo(0,0)};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
@@ -595,6 +617,21 @@ applyClean();
 /* ---------- Cotización en la barra superior (solo visual) ---------- */
 setInterval(()=>{try{if(!data.length)return;const l=data.at(-1),d0=data.find(x=>x.time>=l.time-86400)||data[0],ch=l.close-d0.open,pc=ch/d0.open*100;
  $('qp').textContent=f(l.close);const q=$('qc');q.textContent=`${ch>=0?'+':''}${f(ch)} (${ch>=0?'+':''}${f(pc)}%)`;q.className='qc '+(ch>=0?'up':'dn')}catch(e){}},1000);
+/* ---------- Alertas de los mejores momentos de entrada ---------- */
+const ALR=Object.assign({min:2,close:true},(()=>{try{return JSON.parse(localStorage.getItem('alr')||'{}')}catch(e){return{}}})());
+function alrSave(){try{localStorage.setItem('alr',JSON.stringify(ALR))}catch(e){}}
+function notUI(){const b=$('aNot'),p=('Notification' in window)?Notification.permission:'no';b.classList.toggle('ok',p==='granted');
+ b.textContent=p==='granted'?'✅ Notificaciones activadas':p==='denied'?'🚫 Notificaciones bloqueadas (actívalas en el navegador)':p==='no'?'Este navegador no admite notificaciones':'🔔 Activar notificaciones';b.disabled=p!=='default'}
+$('aMin').value=String(ALR.min);$('aClose').checked=ALR.close;
+$('aMin').onchange=e=>{ALR.min=+e.target.value;alrSave()};$('aClose').onchange=e=>{ALR.close=e.target.checked;alrSave()};
+$('aNot').onclick=async()=>{try{await Notification.requestPermission()}catch(e){}notUI();if(Notification.permission==='granted')sysNotify('Notificaciones activadas','Te avisaré de las mejores entradas mientras la app esté abierta.')};
+notUI();
+async function sysNotify(title,body){try{if(!('Notification' in window)||Notification.permission!=='granted')return;const o={body,icon:'/icon-192.png',badge:'/icon-192.png',tag:'oro-entrada',renotify:true,vibrate:[200,90,200]};
+ const r=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(r&&r.showNotification)await r.showNotification(title,o);else new Notification(title,o)}catch(e){}}
+function entryAlert(g,Q){const side=g.dir>0?'▲ COMPRA':'▼ VENTA',mk=(typeof mname==='function'?mname(mkey()):''),tfl=TFN[tf]||tf;
+ const why=Q.ck.filter(x=>x[0]).map(x=>x[1]).slice(0,3).join(' · ');
+ beep(Q.st>=3?2:1);toast(`${side} ${stars(Q.st)} · ${f(g.entry)} · SL ${f(g.sl)} · TP ${f(g.tp1)}`);
+ sysNotify(`${side} ${stars(Q.st)} ${Q.lab} · ${mk} ${tfl}`,`Entrada ${f(g.entry)} · SL ${f(g.sl)} · TP1 ${f(g.tp1)}\n${why}`)}
 /* ---------- Panel de estrategia e historial largo ---------- */
 let BH=null;
 function saveStr(){try{localStorage.setItem('str',JSON.stringify(STR))}catch(e){}}
