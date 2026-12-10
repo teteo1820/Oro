@@ -36,7 +36,7 @@ label{display:block;font-size:12px;color:var(--mu);margin-top:6px}input,select{w
 #nav{position:fixed;left:0;right:0;bottom:0;background:var(--pn);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom,0px);z-index:8}
 #nav button{flex:1;border:0;border-radius:0;background:transparent;display:flex;flex-direction:column;align-items:center;font-size:18px;padding:8px 0;color:var(--mu)}
 #nav button small{font-size:11px}#nav button.on{color:var(--au);background:transparent}
-@media(max-width:899px){#strip,#nav{display:flex}body{padding-bottom:76px}.w{padding:8px}
+@media(max-width:899px){#strip,#nav{display:flex}body{padding-bottom:150px}.w{padding:8px}
 [data-t]{display:none}body[data-tab="c"] [data-t="c"],body[data-tab="s"] [data-t="s"],body[data-tab="a"] [data-t="a"],body[data-tab="d"] [data-t="d"]{display:block}
 button,select,input{min-height:40px}#ch{height:min(62vh,520px)}}
 #ch{height:min(68vh,580px)}@media(min-width:900px){#ch{height:600px}}
@@ -150,6 +150,8 @@ function levels(d){const hi=[],lo=[];for(let i=5;i<d.length-5;i++){let h=1,l=1;f
 /* ---------- Gráfico ---------- */
 const chart=LightweightCharts.createChart($('ch'),{autoSize:true,layout:{fontSize:12},timeScale:{timeVisible:true,borderVisible:false,barSpacing:9,minBarSpacing:2,rightOffset:12},rightPriceScale:{borderVisible:false,scaleMargins:{top:.08,bottom:.22}}});
 const cs=chart.addCandlestickSeries({upColor:'#26c281',downColor:'#ef5350',borderVisible:true,borderUpColor:'#26c281',borderDownColor:'#ef5350',wickUpColor:'#26c281',wickDownColor:'#ef5350'});
+const vol=chart.addHistogramSeries({priceFormat:{type:'volume'},priceScaleId:'vol',priceLineVisible:false,lastValueVisible:false});
+chart.priceScale('vol').applyOptions({scaleMargins:{top:.82,bottom:0}});
 const l20=chart.addLineSeries({color:'#d4a843',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
 const l50=chart.addLineSeries({color:'#5b9bd5',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
 const l200=chart.addLineSeries({color:'#b07cc6',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
@@ -301,9 +303,10 @@ async function loadLive(fit){const g=++gen2;wsClose();
  const order=[best,...PROV.keys()].filter((v,i,a)=>a.indexOf(v)===i&&PROV[v]);
  for(const i of order){if(g!==gen2)return true;try{await PROV[i].start(g);if(g!==gen2)return true;
    best=i;try{localStorage.setItem('prov',i)}catch(e){}
-   $('src').textContent='⚡ '+PROV[i].name+' (tiempo real)';render();if(fit)zoom();
-   ws.onclose=()=>{rt=setTimeout(()=>{if(SRC==='live'&&g===gen2)loadLive(false)},3000)};return true
-  }catch(e){wsClose()}}
+   $('src').textContent='⚡ '+PROV[i].name+' (tiempo real)';
+   ws.onclose=()=>{rt=setTimeout(()=>{if(SRC==='live'&&g===gen2)loadLive(false)},3000)};
+  }catch(e){wsClose();continue}
+  try{render();if(fit)zoom()}catch(e){console.error(e)}return true}
  SRC='api';$('sr').value='api';toast('Tiempo real no disponible en tu red: uso XAU/USD con retraso');return false}
 $('sr').value=SRC;$('sr').onchange=e=>{SRC=e.target.value;try{localStorage.setItem('src',SRC)}catch(er){}if(SRC!=='live')wsClose();load(true)};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&SRC==='live'&&!$('src').textContent.startsWith('CSV'))loadLive(false)});
