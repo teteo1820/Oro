@@ -138,13 +138,13 @@ def _multi():
         return hit[1]
     out, src = {}, None
     try:
-        for tf in ("15", "60", "240"):
+        for tf in ("5", "15", "60", "240"):
             out[tf], _ = from_yahoo(tf)
         src = "GC1! · Yahoo GC=F (~10 min de retraso)"
     except Exception:
         if not TD_KEY:
             raise
-        for tf in ("15", "60", "240"):
+        for tf in ("5", "15", "60", "240"):
             out[tf], _ = from_twelvedata(tf)
         src = "XAU/USD · Twelve Data (GC1! no disponible ahora)"
     res = (out, src)
@@ -223,11 +223,11 @@ def _cluster(v, tol):
 
 def construir_informe():
     m, fuente = _multi()
-    d15, d60, d240 = m["15"], m["60"], m["240"]
-    if min(len(d15), len(d60), len(d240)) < 60:
+    d5, d15, d60, d240 = m["5"], m["15"], m["60"], m["240"]
+    if min(len(d5), len(d15), len(d60), len(d240)) < 60:
         raise ValueError("pocos datos para analizar")
-    p = d15[-1]["close"]
-    st = {"15m": _estado(d15), "1h": _estado(d60), "4h": _estado(d240)}
+    p = d5[-1]["close"]
+    st = {"5m": _estado(d5), "15m": _estado(d15), "1h": _estado(d60), "4h": _estado(d240)}
     a60, a15 = st["1h"]["atr"], st["15m"]["atr"]
     # Niveles: pivotes de 1h y 4h + máximo/mínimo de las últimas 24 h
     h1, l1 = _pivots(d60[-200:], 3)
@@ -241,7 +241,7 @@ def construir_informe():
     R = [round(x[0], 1) for x in res] + [round(p + k * a60, 1) for k in (2, 3, 4)]
     S = [round(x[0], 1) for x in sop] + [round(p - k * a60, 1) for k in (2, 3, 4)]
     R, S = R[:3], S[:3]
-    w = 2 * st["4h"]["puntaje"] + 1.5 * st["1h"]["puntaje"] + st["15m"]["puntaje"]
+    w = 2 * st["4h"]["puntaje"] + 1.5 * st["1h"]["puntaje"] + st["15m"]["puntaje"] + 0.5 * st["5m"]["puntaje"]
     sesgo = "alcista" if w >= 3 else "bajista" if w <= -3 else "neutral"
     b = round(0.6 * a60, 1)
 
@@ -251,9 +251,9 @@ def construir_informe():
                 "tp1": round(tp1, 1), "tp2": round(tp2, 1), "rr": round(rr, 1),
                 "riesgo_gc": round(abs(ent - sl) * 100), "riesgo_mgc": round(abs(ent - sl) * 10)}
 
-    largo_s = esc("Alcista", "compra", f"Rebote en el soporte {S[0]} con vela de rechazo en 15m", S[0], S[0] - b, R[0], R[1])
+    largo_s = esc("Alcista", "compra", f"Rebote en el soporte {S[0]} con vela de rechazo en 5m/15m", S[0], S[0] - b, R[0], R[1])
     corto_s = esc("Bajista", "venta", f"Cierre de vela 1h por debajo de {S[0]} y retest", S[0], S[0] + b, S[1], S[2])
-    corto_r = esc("Bajista", "venta", f"Rechazo en la resistencia {R[0]} con vela bajista en 15m", R[0], R[0] + b, S[0], S[1])
+    corto_r = esc("Bajista", "venta", f"Rechazo en la resistencia {R[0]} con vela bajista en 5m/15m", R[0], R[0] + b, S[0], S[1])
     largo_r = esc("Alcista", "compra", f"Cierre de vela 1h por encima de {R[0]} y retest", R[0], R[0] - b, R[1], R[2])
     escenarios = [largo_s, corto_s] if sesgo != "bajista" else [corto_r, largo_r]
     h = datetime.now(timezone.utc).hour
@@ -261,7 +261,7 @@ def construir_informe():
     notas = [f"Zona de ruido entre {S[0]} y {R[0]}: mejor esperar confirmación.",
              f"Sesión actual: {sesion}.",
              "Revisa el calendario económico (Fed, CPI, NFP) antes de entrar."]
-    return {"fuente": fuente, "precio": round(p, 1), "hora": d15[-1]["time"], "sesgo": sesgo,
+    return {"fuente": fuente, "precio": round(p, 1), "hora": d5[-1]["time"], "sesgo": sesgo,
             "tfs": st, "resistencias": R, "soportes": S, "escenarios": escenarios, "notas": notas,
             "ia_disponible": bool(ANT_KEY)}
 
@@ -276,13 +276,14 @@ def analisis_ia(inf):
         return hit[1]
     m, _ = _multi()
     sistema = ("Eres un analista técnico de futuros de oro (GC, COMEX). Respondes en español, claro y conciso (máx. 350 palabras). "
-               "Estructura: 1) Contexto (4h, 1h, 15m), 2) Niveles clave, 3) Escenarios alcista y bajista con gatillo, entrada, SL y TP, "
+               "Estructura: 1) Contexto (4h, 1h, 15m, 5m), 2) Niveles clave, 3) Escenarios alcista y bajista con gatillo, entrada, SL y TP, "
                "4) Riesgo (en GC cada $1 = $100 por contrato; en MGC $10). Basa todo SOLO en los datos dados; no inventes noticias ni eventos. "
                "Termina con: 'Análisis técnico de apoyo, no es asesoría financiera.'")
     usuario = ("Datos calculados:\n" + json.dumps({k: inf[k] for k in ("fuente", "precio", "sesgo", "tfs", "resistencias", "soportes", "escenarios")}, ensure_ascii=False) +
                "\n\nVelas 4h (UTC, O H L C):\n" + _velas_txt(m["240"], 30) +
                "\n\nVelas 1h:\n" + _velas_txt(m["60"], 48) +
                "\n\nVelas 15m:\n" + _velas_txt(m["15"], 40) +
+               "\n\nVelas 5m:\n" + _velas_txt(m["5"], 36) +
                "\n\nDame el análisis para operar hoy.")
     r = httpx.post("https://api.anthropic.com/v1/messages", timeout=60, headers={
         "x-api-key": ANT_KEY, "anthropic-version": ANT_VER, "content-type": "application/json"},

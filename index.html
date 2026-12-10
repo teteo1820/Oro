@@ -367,7 +367,7 @@ $('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.datase
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
 const HN=10;
-function fx(){const c=data.map(x=>x.close);return{c,e20:ema(c,20),e50:ema(c,50),e200:ema(c,200),R:rsi(c),H:macdH(c),A:atr(data),B:bbMid(c)}}
+function fx(d=data){const c=d.map(x=>x.close);return{c,e20:ema(c,20),e50:ema(c,50),e200:ema(c,200),R:rsi(c),H:macdH(c),A:atr(d),B:bbMid(c)}}
 function sc(F,i){const{c,e20,e50,e200,R,H,A,B}=F,y=c.slice(i-19,i+1),m=y.reduce((a,b)=>a+b)/20;let sl=0;y.forEach((v,k)=>sl+=(k-9.5)*(v-m));sl/=665;const g=Math.sign;
  const fs=[[e20[i]>e50[i]?1:-1,'EMA 20 '+(e20[i]>e50[i]?'sobre':'bajo')+' EMA 50'],
  [c[i]>e200[i]?1:-1,'Precio '+(c[i]>e200[i]?'sobre':'bajo')+' EMA 200'],
@@ -378,7 +378,16 @@ function sc(F,i){const{c,e20,e50,e200,R,H,A,B}=F,y=c.slice(i-19,i+1),m=y.reduce(
  return{s:fs.reduce((a,x)=>a+x[0],0)/5.5,fs}}
 function hist(F){let w=0,n=0;const L=data.length;for(let i=Math.max(210,L-700);i<L-HN;i++){const s=sc(F,i).s;if(Math.abs(s)<.25)continue;n++;if(Math.sign(data[i+HN].close-data[i].close)===Math.sign(s))w++}return{n,wr:n?w/n*100:0}}
 function predict(){const F=fx(),L=data.length-1,{s,fs}=sc(F,L),A=F.A[L],p=data[L].close,dir=Math.abs(s)<.25?0:Math.sign(s);
- return{dir,s,fs,A,p,h:hist(F),conf:Math.min(75,50+Math.abs(s)*30),mv:A*Math.sqrt(HN),t1:p+dir*.5*A*Math.sqrt(HN),t2:p+dir*A*Math.sqrt(HN)}}
+ return{dir,s,fs,A,p,h:hist(F),conf:Math.min(75,50+Math.abs(s)*30),mv:A*Math.sqrt(HN),t1:p+dir*.5*A*Math.sqrt(HN),t2:p+dir*A*Math.sqrt(HN),mk:mkey(),tf,at:Date.now(),hi:higher()}}
+
+/* ---------- Mercado analizado y confirmación en temporalidad mayor ---------- */
+const TFN={1:'1m',5:'5m',15:'15m',60:'1h',240:'4h',1440:'1D',7200:'5D',10080:'1S'},UPK={1:5,5:3,15:4,60:4,240:6,1440:5};
+function mkey(){const t=$('src').textContent;if(t.startsWith('CSV'))return 'CSV';if(SRC==='api'||liveFail)return 'XAU/USD';return SRC==='gc'&&APP?'GC1!':'PAXG'}
+function mname(k){return k==='GC1!'?'GC1! estimado':k}
+function agg(d,k){const sec=k*tf*60,o=[];for(const x of d){const b=Math.floor(x.time/sec)*sec,l=o.at(-1);
+ if(l&&l.time===b){l.high=Math.max(l.high,x.high);l.low=Math.min(l.low,x.low);l.close=x.close;l.volume+=x.volume}else o.push({time:b,open:x.open,high:x.high,low:x.low,close:x.close,volume:x.volume})}return o}
+function higher(){const k=UPK[tf];if(!k)return null;const d=agg(data,k);if(d.length<60)return null;const r=sc(fx(d),d.length-1);
+ return{tf:TFN[tf*k]||(tf*k)+'m',dir:Math.abs(r.s)<.25?0:Math.sign(r.s),s:r.s}}
 
 /* ---------- Predicción + operaciones simuladas ---------- */
 function zoom(){const n=data.length,b=innerWidth<600?55:110;chart.timeScale().setVisibleLogicalRange({from:n-b,to:n+14})}
@@ -390,27 +399,36 @@ function proj(P){const d=data.at(-1),t2=d.time+HN*tf*60,col=P.dir>0?'#10B981':P.
  pj.forEach((s,k)=>{s.applyOptions({color:col});s.setData([{time:d.time,value:P.p},{time:t2,value:mid+(k?(k==1?.5:-.5)*P.mv:0)}])})}
 let T=[],PL=[];try{T=JSON.parse(localStorage.getItem('pt')||'[]');PL=JSON.parse(localStorage.getItem('pl')||'[]')}catch(e){}
 const sv=()=>{try{localStorage.setItem('pt',JSON.stringify(T));localStorage.setItem('pl',JSON.stringify(PL));localStorage.setItem('j',JSON.stringify(J))}catch(e){}};
-function manage(){let ch=0;const m=+$('mu').value;
- T=T.filter(o=>{for(const x of data){if(x.time<=o.t)continue;const hs=o.d>0?x.low<=o.sl:x.high>=o.sl,ht=o.d>0?x.high>=o.tp:x.low<=o.tp;
+function manage(){let ch=0;const m=+$('mu').value,cur=mkey();T.forEach(o=>{o.mk=o.mk||cur});PL.forEach(p=>{p.mk=p.mk||cur});
+ T=T.filter(o=>{if(o.mk!==cur)return true;for(const x of data){if(x.time<=o.t)continue;const hs=o.d>0?x.low<=o.sl:x.high>=o.sl,ht=o.d>0?x.high>=o.tp:x.low<=o.tp;
   if(hs||ht){const ex=hs?o.sl:o.tp;J.push({d:o.d,e:o.e,x:ex,p:(ex-o.e)*o.d*m});ch=1;return false}}return true});
- PL.forEach(p=>{if(p.done)return;const x=data.find(x=>x.time>=p.t+p.sec);if(x){p.done=1;p.ok=p.dir?Math.sign(x.close-p.price)===p.dir:null;ch=1}});
+ PL.forEach(p=>{if(p.done||p.mk!==cur)return;const x=data.find(x=>x.time>=p.t+p.sec);if(x){p.done=1;p.ok=p.dir?Math.sign(x.close-p.price)===p.dir:null;ch=1}});
  if(ch){sv();jr()}
  const last=data.at(-1).close;
- $('op').innerHTML=T.length?'<div class="mu" style="font-size:12px;margin:4px 0">Abiertas (simuladas)</div>'+T.map((o,i)=>`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)}</span><b class="${(last-o.e)*o.d>=0?'up':'dn'}">${f((last-o.e)*o.d*m)}</b><button data-c="${i}" style="min-height:0;padding:2px 8px">✕</button></div>`).join(''):'';
- const ev=PL.filter(p=>p.done&&p.ok!==null),ok=ev.filter(p=>p.ok).length;
- $('pa').textContent=ev.length?`Predicciones evaluadas: ${ok}/${ev.length} aciertos (${f(ok/ev.length*100,0)}%)`:'Predicciones evaluadas: aún ninguna'}
-$('op').onclick=e=>{const i=e.target.dataset.c;if(i==null)return;const o=T[i],l=data.at(-1).close;J.push({d:o.d,e:o.e,x:l,p:(l-o.e)*o.d*+$('mu').value});T.splice(i,1);sv();jr();manage()};
+ $('op').innerHTML=T.length?'<div class="mu" style="font-size:12px;margin:4px 0">Abiertas (simuladas)</div>'+T.map((o,i)=>o.mk===cur?`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)} <span class="mu" style="font-size:11px">${esc(mname(o.mk))}</span></span><b class="${(last-o.e)*o.d>=0?'up':'dn'}">${f((last-o.e)*o.d*m)}</b><button data-c="${i}" style="min-height:0;padding:2px 8px">✕</button></div>`:`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)} <span class="mu" style="font-size:11px">${esc(mname(o.mk))}</span></span><span class="mu" style="font-size:11px">⏸ en pausa: abre ${esc(mname(o.mk))} para seguirla</span></div>`).join(''):'';
+ const ev=PL.filter(p=>p.done&&p.ok!==null&&p.mk===cur),ok=ev.filter(p=>p.ok).length;
+ $('pa').textContent=ev.length?`Predicciones evaluadas en ${mname(cur)}: ${ok}/${ev.length} aciertos (${f(ok/ev.length*100,0)}%)`:`Predicciones evaluadas en ${mname(cur)}: aún ninguna`}
+$('op').onclick=e=>{const i=e.target.dataset.c;if(i==null)return;const o=T[i];if(o.mk!==mkey())return;const l=data.at(-1).close;J.push({d:o.d,e:o.e,x:l,p:(l-o.e)*o.d*+$('mu').value});T.splice(i,1);sv();jr();manage()};
 function sheet(){const P=window.P,u=P.dir>0,d=P.dir<0,tm=HN*tf,hz=tm>=1440?f(tm/1440,1)+' días':tm>=60?f(tm/60,1)+' h':tm+' min';
  $('pb').innerHTML=`<div class="big ${u?'up':d?'dn':''}">${u?'▲ ALCISTA':d?'▼ BAJISTA':'◆ NEUTRAL'} <span class="mu" style="font-size:13px">confianza ${f(P.conf,0)}%</span></div>
- <div class="mu" style="font-size:12px">Próximas ${HN} velas (≈ ${hz}) · Precio ${f(P.p)}</div>
+ <div class="mu" style="font-size:12px">Mercado analizado: <b style="color:var(--tx)">${esc(mname(P.mk))}</b> · ${TFN[P.tf]||P.tf+'m'} · actualizado ${new Date(P.at).toLocaleTimeString()}</div>
+ <div class="mu" style="font-size:12px">Próximas ${HN} velas (≈ ${hz}) · Precio al calcular ${f(P.p)} · <span id="pnx"></span> <a href="#" id="pnow">🔄 actualizar ahora</a></div>
+ ${P.hi?`<div class="row"><span class="mu">Confirmación ${P.hi.tf}</span><b class="${P.hi.dir>0?'up':P.hi.dir<0?'dn':''}">${P.hi.dir>0?'▲ alcista':P.hi.dir<0?'▼ bajista':'◆ neutral'}${P.dir&&P.hi.dir?(P.hi.dir===P.dir?' · a favor':' · en contra'):''}</b></div>${P.dir&&P.hi.dir&&P.hi.dir!==P.dir?`<div class="warn" style="margin:6px 0">⚠️ La predicción va contra la tendencia de ${P.hi.tf}: más riesgo.</div>`:''}`:''}
  <div class="row"><span class="mu">Acierto histórico del modelo</span><b>${P.h.n?f(P.h.wr,0)+'% ('+P.h.n+' casos)':'—'}</b></div>
  ${P.dir?`<div class="row"><span class="mu">Zona objetivo</span><b>${f(P.t1)} – ${f(P.t2)}</b></div><div class="row"><span class="mu">Stop sugerido</span><b class="dn">${f(P.p-P.dir*1.5*P.A)}</b></div><div class="row"><span class="mu">TP1 / TP2</span><b class="up">${f(P.p+P.dir*3*P.A)} / ${f(P.p+P.dir*4.5*P.A)}</b></div>`:'<div class="warn" style="margin:6px 0">Sin ventaja clara: lo más prudente es esperar.</div>'}
  <div style="margin:6px 0;font-size:12px">${P.fs.map(([v,t])=>`<div>${v>0?'<span class="up">✔</span>':'<span class="dn">✖</span>'} ${t}</div>`).join('')}</div>`;
+ nextP();$('pnow').onclick=e=>{e.preventDefault();predictUI(true);sheet()};
  $('pbu').className='tb bu'+(P.dir>0?'':' dim');$('pse').className='tb se'+(P.dir<0?'':' dim');$('plk').href=$('lka').href}
-function predictUI(){const P=predict();window.P=P;proj(P);$('fab').textContent=`🔮 ${P.dir>0?'▲':P.dir<0?'▼':'◆'} ${f(P.conf,0)}%`;manage();if($('pm').classList.contains('on'))sheet()}
+let PK='',PD=null,PT=0;const PEVERY=300000;
+function predictUI(force){const key0=mkey()+'|'+tf;let P=window.P;
+ if(force===true||!P||key0!==PK||Date.now()-PT>=PEVERY){P=predict();PT=Date.now();window.P=P}
+proj(P);$('fab').textContent=`🔮 ${TFN[tf]||tf} ${P.dir>0?'▲':P.dir<0?'▼':'◆'} ${f(P.conf,0)}%`;
+ const key=P.mk+'|'+tf;if(key!==PK){PK=key;PD=P.dir}else if(P.dir!==PD){PD=P.dir;toast(`🔮 ${mname(P.mk)} ${TFN[tf]||tf}: la predicción cambió a ${P.dir>0?'▲ ALCISTA':P.dir<0?'▼ BAJISTA':'◆ NEUTRAL'}`)}manage();if($('pm').classList.contains('on'))sheet()}
+function nextP(){const e=$('pnx');if(!e)return;const r=Math.max(0,PEVERY-(Date.now()-PT)),mm=Math.floor(r/60000),ss=Math.floor(r%60000/1000);e.textContent=`próxima en ${mm}:${String(ss).padStart(2,'0')}`}
+setInterval(()=>{if($('pm').classList.contains('on'))nextP();if(window.P&&Date.now()-PT>=PEVERY&&data.length)predictUI()},1000);
 $('fab').onclick=()=>{sheet();$('pm').classList.add('on')};$('pc').onclick=()=>$('pm').classList.remove('on');
 $('pm').onclick=e=>{if(e.target===$('pm'))$('pm').classList.remove('on')};
-function trade(d){const P=window.P,A=P.A,p=P.p;T.push({d,e:p,sl:p-d*1.5*A,tp:p+d*3*A,t:data.at(-1).time});PL.push({t:data.at(-1).time,dir:P.dir,price:p,sec:HN*tf*60,done:0});sv();$('pm').classList.remove('on');manage();toast((d>0?'▲ COMPRA':'▼ VENTA')+' simulada a '+f(p)+' · SL '+f(p-d*1.5*A))}
+function trade(d){const P=window.P,A=P.A,p=data.at(-1).close;/* entra al precio actual */T.push({d,e:p,sl:p-d*1.5*A,tp:p+d*3*A,t:data.at(-1).time,mk:P.mk,tf});PL.push({t:data.at(-1).time,dir:P.dir,price:p,sec:HN*tf*60,done:0,mk:P.mk});sv();$('pm').classList.remove('on');manage();toast((d>0?'▲ COMPRA':'▼ VENTA')+' simulada a '+f(p)+' · SL '+f(p-d*1.5*A))}
 $('pbu').onclick=()=>trade(1);$('pse').onclick=()=>trade(-1);
 
 /* ---------- Tiempo real: token de oro PAXG (1 PAXG = 1 onza troy), varias fuentes sin clave ---------- */
@@ -475,7 +493,7 @@ const md=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#{1,4}\s*(.+)
 const tcls=t=>t==='alcista'?'up':t==='bajista'?'dn':'ne';
 let INF=null;
 function infHTML(j){const hr=new Date(j.hora*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
- const tf=['4h','1h','15m'].map(k=>{const x=j.tfs[k];return`<div class="row"><span><b>${k}</b> <span class="mu">${esc(x.estructura)}</span></span><span><span class="pill ${tcls(x.tendencia)} ${tcls(x.tendencia)}">${esc(x.tendencia)}</span> <span class="mu">RSI ${f(x.rsi,0)}</span></span></div>`}).join('');
+ const tf=['4h','1h','15m','5m'].filter(k=>j.tfs[k]).map(k=>{const x=j.tfs[k];return`<div class="row"><span><b>${k}</b> <span class="mu">${esc(x.estructura)}</span></span><span><span class="pill ${tcls(x.tendencia)} ${tcls(x.tendencia)}">${esc(x.tendencia)}</span> <span class="mu">RSI ${f(x.rsi,0)}</span></span></div>`}).join('');
  const e=(x,i)=>`<div class="esc ${i?'':'p'}"><b class="${x.lado==='compra'?'up':'dn'}">${x.lado==='compra'?'▲':'▼'} ${esc(x.nombre)}</b> <span class="mu">${i?'alternativo':'principal'}</span><div class="mu" style="font-size:12px;margin:3px 0">${esc(x.gatillo)}</div>
   <div class="row"><span class="mu">Entrada</span><b>${f(x.entrada,1)}</b></div><div class="row"><span class="mu">Stop loss</span><b class="dn">${f(x.sl,1)}</b></div><div class="row"><span class="mu">TP1 / TP2</span><b class="up">${f(x.tp1,1)} / ${f(x.tp2,1)}</b></div>
   <div class="row"><span class="mu">R:R · Riesgo</span><b>1:${f(x.rr,1)} · GC $${x.riesgo_gc} · MGC $${x.riesgo_mgc}</b></div></div>`;
@@ -489,13 +507,14 @@ function infHTML(j){const hr=new Date(j.hora*1000).toLocaleTimeString([],{hour:'
  <div style="font-size:12px">${j.notas.map(n=>'• '+esc(n)).join('<br>')}</div>
  <div style="margin-top:10px">${j.ia_disponible?'<button id="iaB" class="on" style="width:100%;padding:10px">🤖 Pedir análisis a Claude</button>':'<div class="mu" style="font-size:11px">Para el análisis escrito por Claude, agrega la variable ANTHROPIC_API_KEY en Render.</div>'}<div id="iaT"></div></div>
  <div class="mu" style="font-size:11px;margin-top:10px">Análisis técnico automático de apoyo, no es asesoría financiera. El trading de futuros conlleva alto riesgo.</div>`}
-async function loadInf(){$('ib').innerHTML='<div class="mu" style="padding:20px 0">Analizando 15m, 1h y 4h…</div>';
+async function loadInf(){$('ib').innerHTML='<div class="mu" style="padding:20px 0">Analizando 5m, 15m, 1h y 4h…</div>';
  try{const r=await fetch('/api/analisis');const j=await r.json();if(!r.ok)throw j.detail||r.status;INF=j;$('ib').innerHTML=infHTML(j);
   const b=$('iaB');if(b)b.onclick=askIA}catch(e){$('ib').innerHTML=`<div class="warn">No pude armar el informe ahora (${esc(e)}). Prueba de nuevo en un minuto.</div>`}}
 async function askIA(){const b=$('iaB');b.disabled=true;b.textContent='🤖 Claude está analizando…';
  try{const r=await fetch('/api/analisis?ia=1');const j=await r.json();if(!r.ok)throw j.detail||r.status;$('iaT').innerHTML=`<div class="ia">${md(j.ia_texto)}</div>`;b.style.display='none'}
  catch(e){$('iaT').innerHTML=`<div class="warn" style="margin-top:8px">${esc(e)}</div>`;b.disabled=false;b.textContent='🤖 Pedir análisis a Claude'}}
 function openInf(){$('im').classList.add('on');loadInf()}
+setInterval(()=>{if($('im').classList.contains('on')&&!document.hidden)loadInf()},300000);
 $('inf').onclick=openInf;$('ir').onclick=loadInf;$('ic').onclick=()=>$('im').classList.remove('on');
 $('im').onclick=e=>{if(e.target===$('im'))$('im').classList.remove('on')};
 
