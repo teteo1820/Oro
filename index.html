@@ -191,6 +191,7 @@ tr:hover td{background:var(--pn2)}
 .alr2{display:grid;gap:8px;margin-top:8px}.alr2 label{margin:0}.alr2 select{margin-top:3px}
 #aNot{font-size:12.5px}#aNot.ok{border-color:rgba(16,185,129,.5);color:var(--up)}
 @media(max-width:999px){.qck{grid-template-columns:1fr}}
+.pz{background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.35);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--mu);margin-bottom:8px;line-height:1.45}.pz b{color:var(--tx)}
 /* El HTML generado por la lógica usa estilos en línea con var(--au): se conservan */
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
@@ -373,11 +374,12 @@ function render(){
  cs.setMarkers(CLEAN?[]:S.map(g=>({time:g.time,position:g.dir>0?'belowBar':'aboveBar',color:g.dir>0?'#10B981':'#EF4444',shape:g.dir>0?'arrowUp':'arrowDown',text:g.dir>0?'C':'V'})));
  lines.forEach(l=>cs.removePriceLine(l));lines=(CLEAN?[]:levels(data)).map(([p,t,col])=>cs.createPriceLine({price:p,color:col,lineWidth:1,lineStyle:2,axisLabelVisible:true,title:t}));
  // Señal
- const g=S.at(-1),Q=quality(g);window.Q=Q;
- $('sg').innerHTML=g?`<div class="big ${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'} <span class="mu" style="font-size:12px">${g.score}/5 · hace ${n-g.i} velas</span></div>
+ const g=S.at(-1),Q=quality(g);window.Q=Q;const hU=new Date().getUTCHours(),asiaP=STR.noAsia&&tf<=15&&(hU<7||hU>=20);window.ASIAP=asiaP;
+ const pausa=asiaP?`<div class="pz">⏸ <b>Señales en pausa: sesión de Asia.</b> El filtro «Evitar sesión de Asia» está activo. Vuelven a las 07:00 UTC (apertura de Londres). Puedes desactivarlo en «Estrategia y backtesting».</div>`:'';
+ $('sg').innerHTML=pausa+(g?`<div class="big ${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'} <span class="mu" style="font-size:12px">${g.score}/5 · hace ${n-g.i} velas</span></div>
  <div class="qbar q${Q.st}"><b>${stars(Q.st)}</b> Entrada ${Q.lab.toLowerCase()} <span class="mu">(${Q.k}/6)</span></div>
  <div class="qck">${Q.ck.map(([ok,t])=>`<span class="${ok?'up':'mu'}">${ok?'✔':'·'} ${t}</span>`).join('')}</div>
- ${[['Entrada',g.entry],['Stop loss',g.sl],['TP1 (1:'+(+STR.rr||2)+')',g.tp1],['TP2 (1:'+((+STR.rr||2)+1)+')',g.tp2]].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${f(b)}</b></div>`).join('')}`:'<span class="mu">Sin señales con este filtro.</span>';
+ ${[['Entrada',g.entry],['Stop loss',g.sl],['TP1 (1:'+(+STR.rr||2)+')',g.tp1],['TP2 (1:'+((+STR.rr||2)+1)+')',g.tp2]].map(([a,b])=>`<div class="row"><span class="mu">${a}</span><b>${f(b)}</b></div>`).join('')}`:'<span class="mu">Sin señales con este filtro.</span>');
  // Sesgo
  const up=e20[n]>e50[n]&&e50[n]>e200[n],dn=e20[n]<e50[n]&&e50[n]<e200[n],str=Math.min(100,Math.abs(e20[n]-e50[n])/A[n]*50),av=A.slice(-100).reduce((a,b)=>a+b)/100,vr=A[n]/av;
  const h=new Date().getUTCHours(),ses=h<7?'Asia':h<12?'Londres':h<16?'Londres + Nueva York':h<21?'Nueva York':'Asia';
@@ -443,7 +445,7 @@ $('ja').onclick=()=>{const d=+$('jd').value,e=+$('je').value,x=+$('jx').value,z=
 
 $('lk').onchange=e=>{$('lka').href=e.target.value;try{localStorage.setItem('lk',e.target.value)}catch(er){}};
 try{const v=localStorage.getItem('lk');if(v&&[...$('lk').options].some(o=>o.value===v)){$('lk').value=v;$('lka').href=v}}catch(e){}
-function strip(){const g=S.at(-1),e=$('strip');e.innerHTML=g?`<b class="${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'}</b>${window.Q?`<b class="qs${window.Q.st}">${stars(window.Q.st)}</b>`:''}<span>Entrada ${f(g.entry)}</span><span class="dn">SL ${f(g.sl)}</span><span class="up">TP1 ${f(g.tp1)}</span><span class="up">TP2 ${f(g.tp2)}</span>`:'<span class="mu">Sin señal activa</span>'}
+function strip(){const g=S.at(-1),e=$('strip');e.innerHTML=(window.ASIAP?'<span class="mu">⏸ Asia: señales en pausa ·</span>':'')+(g?`<b class="${g.dir>0?'up':'dn'}">${g.dir>0?'▲ COMPRA':'▼ VENTA'}</b>${window.Q?`<b class="qs${window.Q.st}">${stars(window.Q.st)}</b>`:''}<span>Entrada ${f(g.entry)}</span><span class="dn">SL ${f(g.sl)}</span><span class="up">TP1 ${f(g.tp1)}</span><span class="up">TP2 ${f(g.tp2)}</span>`:'<span class="mu">Sin señal activa</span>')}
 $('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k==='i'){openInf();return}document.body.dataset.tab=b.dataset.k;[...$('nav').children].forEach(x=>x.classList.toggle('on',x===b));scrollTo(0,0)};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
@@ -462,8 +464,9 @@ function hist(F){let w=0,n=0;const L=data.length,cs=[];for(let i=Math.max(210,L-
 function calib(h,s){if(Math.abs(s)<.25)return{c:null,n:0,k:''};const sim=h.cs.filter(([v])=>Math.sign(v)===Math.sign(s)&&Math.abs(Math.abs(v)-Math.abs(s))<=.15);
  if(sim.length>=20)return{c:sim.filter(x=>x[1]).length/sim.length*100,n:sim.length,k:'parecidos'};const same=h.cs.filter(([v])=>Math.sign(v)===Math.sign(s));
  return same.length>=20?{c:same.filter(x=>x[1]).length/same.length*100,n:same.length,k:'de la misma dirección'}:{c:null,n:same.length,k:''}}
-function predict(){const F=fx(),L=data.length-1,{s,fs}=sc(F,L),A=F.A[L],p=data[L].close,dir=Math.abs(s)<.25?0:Math.sign(s);
- const HH=hist(F),CB=calib(HH,s);return{dir,s,fs,A,p,h:HH,cb:CB,conf:CB.c===null?50:CB.c,mv:A*Math.sqrt(HN),t1:p+dir*.5*A*Math.sqrt(HN),t2:p+dir*A*Math.sqrt(HN),mk:mkey(),tf,at:Date.now(),hi:higher()}}
+function predict(){const F=fx(),L=data.length-1,{s,fs}=sc(F,L),A=F.A[L],p=data[L].close;let dir=Math.abs(s)<.25?0:Math.sign(s);
+ const HH=hist(F),CB=calib(HH,s),weak=dir&&CB.c!==null&&CB.c<50?{raw:dir,c:CB.c}:null;if(weak)dir=0;/* si lecturas así acertaron menos de la mitad, no hay ventaja */
+ return{dir,weak,s,fs,A,p,h:HH,cb:CB,conf:CB.c===null?50:CB.c,mv:A*Math.sqrt(HN),t1:p+dir*.5*A*Math.sqrt(HN),t2:p+dir*A*Math.sqrt(HN),mk:mkey(),tf,at:Date.now(),hi:higher()}}
 
 /* ---------- Mercado analizado y confirmación en temporalidad mayor ---------- */
 const TFN={1:'1m',5:'5m',15:'15m',60:'1h',240:'4h',1440:'1D',7200:'5D',10080:'1S'},UPK={1:5,5:3,15:4,60:4,240:6,1440:5};
@@ -495,12 +498,12 @@ function manage(){let ch=0;const m=+$('mu').value,cur=mkey();T.forEach(o=>{o.mk=
  $('pa').textContent=ev.length?`Predicciones evaluadas en ${mname(cur)}: ${ok}/${ev.length} aciertos (${f(ok/ev.length*100,0)}%)`:`Predicciones evaluadas en ${mname(cur)}: aún ninguna`}
 $('op').onclick=e=>{const i=e.target.dataset.c;if(i==null)return;const o=T[i];if(o.mk!==mkey())return;const l=data.at(-1).close;J.push({d:o.d,e:o.e,x:l,p:(l-o.e)*o.d*+$('mu').value});T.splice(i,1);sv();jr();manage()};
 function sheet(){const P=window.P,u=P.dir>0,d=P.dir<0,tm=HN*tf,hz=tm>=1440?f(tm/1440,1)+' días':tm>=60?f(tm/60,1)+' h':tm+' min';
- $('pb').innerHTML=`<div class="big ${u?'up':d?'dn':''}">${u?'▲ ALCISTA':d?'▼ BAJISTA':'◆ NEUTRAL'} <span class="mu" style="font-size:13px">${P.cb&&P.cb.c!==null?`confianza ${f(P.conf,0)}% <span style="font-size:11px">(real, ${P.cb.n} casos ${P.cb.k})</span>`:'confianza sin datos suficientes'}</span></div>
+ $('pb').innerHTML=`<div class="big ${u?'up':d?'dn':''}">${u?'▲ ALCISTA':d?'▼ BAJISTA':'◆ NEUTRAL'} <span class="mu" style="font-size:13px">${P.weak?'sin ventaja':P.cb&&P.cb.c!==null?`confianza ${f(P.conf,0)}% <span style="font-size:11px">(real, ${P.cb.n} casos ${P.cb.k})</span>`:'confianza sin datos suficientes'}</span></div>
  <div class="mu" style="font-size:12px">Mercado analizado: <b style="color:var(--tx)">${esc(mname(P.mk))}</b> · ${TFN[P.tf]||P.tf+'m'} · actualizado ${new Date(P.at).toLocaleTimeString()}</div>
  <div class="mu" style="font-size:12px">Próximas ${HN} velas (≈ ${hz}) · Precio al calcular ${f(P.p)} · <span id="pnx"></span> <a href="#" id="pnow">🔄 actualizar ahora</a></div>
  ${P.hi?`<div class="row"><span class="mu">Confirmación ${P.hi.tf}</span><b class="${P.hi.dir>0?'up':P.hi.dir<0?'dn':''}">${P.hi.dir>0?'▲ alcista':P.hi.dir<0?'▼ bajista':'◆ neutral'}${P.dir&&P.hi.dir?(P.hi.dir===P.dir?' · a favor':' · en contra'):''}</b></div>${P.dir&&P.hi.dir&&P.hi.dir!==P.dir?`<div class="warn" style="margin:6px 0">⚠️ La predicción va contra la tendencia de ${P.hi.tf}: más riesgo.</div>`:''}`:''}
  <div class="row"><span class="mu">Acierto histórico del modelo</span><b>${P.h.n?f(P.h.wr,0)+'% ('+P.h.n+' casos)':'—'}</b></div>
- ${P.dir?`<div class="row"><span class="mu">Zona objetivo</span><b>${f(P.t1)} – ${f(P.t2)}</b></div><div class="row"><span class="mu">Stop sugerido</span><b class="dn">${f(P.p-P.dir*1.5*P.A)}</b></div><div class="row"><span class="mu">TP1 / TP2</span><b class="up">${f(P.p+P.dir*3*P.A)} / ${f(P.p+P.dir*4.5*P.A)}</b></div>`:'<div class="warn" style="margin:6px 0">Sin ventaja clara: lo más prudente es esperar.</div>'}
+ ${P.dir?`<div class="row"><span class="mu">Zona objetivo</span><b>${f(P.t1)} – ${f(P.t2)}</b></div><div class="row"><span class="mu">Stop sugerido</span><b class="dn">${f(P.p-P.dir*1.5*P.A)}</b></div><div class="row"><span class="mu">TP1 / TP2</span><b class="up">${f(P.p+P.dir*3*P.A)} / ${f(P.p+P.dir*4.5*P.A)}</b></div>`:`<div class="warn" style="margin:6px 0">${P.weak?`El modelo marcaba ${P.weak.raw>0?'▲ alcista':'▼ bajista'}, pero lecturas así acertaron solo ${f(P.weak.c,0)}% de las veces: <b>sin ventaja</b>, lo más prudente es esperar.`:'Sin ventaja clara: lo más prudente es esperar.'}</div>`}
  <div style="margin:6px 0;font-size:12px">${P.fs.map(([v,t])=>`<div>${v>0?'<span class="up">✔</span>':'<span class="dn">✖</span>'} ${t}</div>`).join('')}</div>`;
  nextP();$('pnow').onclick=e=>{e.preventDefault();predictUI(true);sheet()};
  $('pbu').className='tb bu'+(P.dir>0?'':' dim');$('pse').className='tb se'+(P.dir<0?'':' dim');$('plk').href=$('lka').href}
