@@ -192,6 +192,16 @@ tr:hover td{background:var(--pn2)}
 #aNot{font-size:12.5px}#aNot.ok{border-color:rgba(16,185,129,.5);color:var(--up)}
 @media(max-width:999px){.qck{grid-template-columns:1fr}}
 .pz{background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.35);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--mu);margin-bottom:8px;line-height:1.45}.pz b{color:var(--tx)}
+.jm{display:flex;width:100%;margin-bottom:10px}.jm button{flex:1}
+.jform{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;align-items:end}
+.jform label{margin:0}.jform input,.jform select{margin-top:3px;padding:6px 8px;font-size:12.5px}
+.jform.o .onlyc,.jform.c .onlyo{display:none}
+.jform #ja{background:var(--pr);border-color:var(--pr);color:#fff;font-weight:700}.jform #ja:hover{background:var(--pr2)}
+.jform #juse{font-size:12px}
+.jform.c #ja{grid-column:span 2}
+.jhint{font-size:11.5px;margin:8px 0 4px}
+.jclr{margin-top:10px;font-size:11.5px;color:var(--mu);background:transparent;border-style:dashed}.jclr.warn2{color:var(--dn);border-color:var(--dn)}
+@media(max-width:999px){.jform{grid-template-columns:1fr 1fr}.jform #ja,.jform.c #ja{grid-column:span 2}}
 /* El HTML generado por la lógica usa estilos en línea con var(--au): se conservan */
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
@@ -261,8 +271,19 @@ tr:hover td{background:var(--pn2)}
   </div><div id="bt"></div><svg id="eq" viewBox="0 0 300 80" style="width:100%;height:80px;margin-top:8px"></svg></div>
  <div class="c" data-t="a"><h2>Noticias de alto impacto</h2><div id="nw"></div></div>
  <div class="c" data-t="d"><h2>Diario de operaciones</h2>
-  <div class="jf"><select id="jd"><option value="1">Compra</option><option value="-1">Venta</option></select><input id="je" type="number" step=".1" placeholder="Entrada"><input id="jx" type="number" step=".1" placeholder="Salida"><input id="jz" type="number" value="1" step=".1" title="Contratos"><button id="ja" title="Agregar operación">+</button></div>
-  <div id="op"></div><div id="js" class="mu" style="font-size:12px;margin:6px 0"></div><div id="pa" class="mu" style="font-size:12px;margin-bottom:6px"></div><div class="s"><table id="jt"></table></div></div>
+  <div class="seg jm" id="jm"><button data-m="o" class="on">▶ Abrir simulación</button><button data-m="c">✓ Registrar cerrada</button></div>
+  <div class="jform o" id="jform">
+   <label>Dirección<select id="jd"><option value="1">▲ Compra</option><option value="-1">▼ Venta</option></select></label>
+   <label>Entrada<input id="je" type="number" step=".1" placeholder="precio actual"></label>
+   <label class="onlyo">Stop loss<input id="jsl" type="number" step=".1" placeholder="SL"></label>
+   <label class="onlyo">Take profit<input id="jtp" type="number" step=".1" placeholder="TP"></label>
+   <label class="onlyc">Salida<input id="jx" type="number" step=".1" placeholder="precio de cierre"></label>
+   <label>Contratos<input id="jz" type="number" value="1" step="1" min="1" title="Contratos"></label>
+   <button id="juse" class="onlyo" title="Rellenar con la última señal">⤵ Usar última señal</button>
+   <button id="ja" title="Abrir operación simulada">▶ Abrir</button>
+  </div>
+  <div class="mu jhint" id="jhint">La app sigue la operación en vivo y la cierra sola al tocar el SL o el TP, con aviso.</div>
+  <div id="op"></div><div id="js" class="mu" style="font-size:12px;margin:6px 0"></div><div id="pa" class="mu" style="font-size:12px;margin-bottom:6px"></div><div class="s"><table id="jt"></table></div><button id="jclr" class="jclr">🗑 Borrar diario</button></div>
 </section>
 </div>
 <nav id="nav"><button data-k="i">📋<small>Informe</small></button><button data-k="c" class="on">📈<small>Gráfico</small></button><button data-k="s">🎯<small>Señal</small></button><button data-k="a">🧭<small>Análisis</small></button><button data-k="d">📒<small>Diario</small></button></nav>
@@ -440,8 +461,25 @@ $('csv').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const r=new FileR
 let J=[];try{J=JSON.parse(localStorage.getItem('j')||'[]')}catch(e){}
 function jr(){const m=+$('mu').value,w=J.filter(t=>t.p>0).length,tot=J.reduce((a,t)=>a+t.p,0);
  $('js').innerHTML=`${J.length} trades · ${J.length?f(w/J.length*100,0):0}% ganadores · <b class="${tot>=0?'up':'dn'}">${f(tot)} USD</b>`;
- $('jt').innerHTML=J.slice(-8).reverse().map(t=>`<tr><td>${t.d>0?'C':'V'}</td><td>${f(t.e)}→${f(t.x)}</td><td class="${t.p>=0?'up':'dn'}">${f(t.p)}</td></tr>`).join('')}
-$('ja').onclick=()=>{const d=+$('jd').value,e=+$('je').value,x=+$('jx').value,z=+$('jz').value;if(!e||!x)return;J.push({d,e,x,p:(x-e)*d*z*+$('mu').value});try{localStorage.setItem('j',JSON.stringify(J))}catch(er){}$('je').value=$('jx').value='';jr()};
+ $('jt').innerHTML=J.slice(-8).reverse().map(t=>`<tr><td>${t.d>0?'C':'V'}</td><td>${f(t.e)}→${f(t.x)}<div class="mu" style="font-size:10.5px">${t.mk?esc(typeof mname==='function'?mname(t.mk):t.mk):''}${t.q?' · '+esc(t.q):''}</div></td><td class="${t.p>=0?'up':'dn'}">${f(t.p)}</td></tr>`).join('')}
+/* ---------- Diario: abrir una simulación con SL/TP o registrar una operación ya cerrada ---------- */
+let JM='o';const CTN={100:'GC',10:'MGC',1:'oz'};const qlab=z=>`${z} ${CTN[+$('mu').value]||''}`;
+$('jm').onclick=e=>{const b=e.target.closest('button');if(!b)return;JM=b.dataset.m;[...$('jm').children].forEach(x=>x.classList.toggle('on',x===b));$('jform').className='jform '+JM;
+ $('ja').textContent=JM==='o'?'▶ Abrir':'+ Registrar';$('jhint').textContent=JM==='o'?'La app sigue la operación en vivo y la cierra sola al tocar el SL o el TP, con aviso.':'Anota una operación que ya terminó: entrada, precio de salida y contratos.'};
+$('juse').onclick=()=>{const g=S.at(-1);if(!g){toast('No hay señal para usar');return}$('jd').value=String(g.dir);$('je').value=g.entry.toFixed(2);$('jsl').value=g.sl.toFixed(2);$('jtp').value=g.tp1.toFixed(2)};
+$('ja').onclick=()=>{const d=+$('jd').value,z=Math.max(1,+$('jz').value||1),mult=+$('mu').value*z,now=data.at(-1)?data.at(-1).close:0;
+ if(JM==='c'){const e=+$('je').value,x=+$('jx').value;if(!e||!x){toast('Pon el precio de entrada y el de salida');return}
+  J.push({d,e,x,p:(x-e)*d*mult,mk:mkey(),q:qlab(z)});try{localStorage.setItem('j',JSON.stringify(J))}catch(er){}$('je').value='';$('jx').value='';jr();toast('Operación registrada en el Diario');return}
+ const e=+$('je').value||now,sl=+$('jsl').value,tp=+$('jtp').value;
+ if(!sl||!tp){toast('Pon el stop loss y el take profit');return}
+ if(d>0?!(sl<e&&tp>e):!(sl>e&&tp<e)){toast(d>0?'En una compra: SL por debajo y TP por encima de la entrada':'En una venta: SL por encima y TP por debajo de la entrada');return}
+ T.push({d,e,sl,tp,t:data.at(-1).time,mk:mkey(),tf,m:mult,q:qlab(z),man:1});sv();manage();
+ $('je').value='';$('jsl').value='';$('jtp').value='';toast(`${d>0?'▲ Compra':'▼ Venta'} simulada abierta a ${f(e)} · SL ${f(sl)} · TP ${f(tp)}`)};
+let jclrT=0;$('jclr').onclick=()=>{const b=$('jclr');if(Date.now()-jclrT>4000){jclrT=Date.now();b.textContent='¿Seguro? Toca otra vez para borrar todo';b.classList.add('warn2');setTimeout(()=>{if(Date.now()-jclrT>=3900){b.textContent='🗑 Borrar diario';b.classList.remove('warn2')}},4000);return}
+ J.splice(0);T.splice(0);PL.splice(0);sv();jr();manage();jclrT=0;b.textContent='🗑 Borrar diario';b.classList.remove('warn2');toast('Diario borrado')};
+function closeAlert(o,ex,hs,pnl){const side=o.d>0?'Compra':'Venta';beep(hs?1:2);
+ toast(`${hs?'🛑 Stop loss':'🎯 Take profit'} · ${side} ${f(o.e)} → ${f(ex)} · ${pnl>=0?'+':''}${f(pnl)} USD`);
+ if(typeof sysNotify==='function')sysNotify(`${hs?'🛑 Stop loss':'🎯 Take profit'} · ${side} simulada`,`Entrada ${f(o.e)} → salida ${f(ex)} · resultado ${pnl>=0?'+':''}${f(pnl)} USD`)}
 
 $('lk').onchange=e=>{$('lka').href=e.target.value;try{localStorage.setItem('lk',e.target.value)}catch(er){}};
 try{const v=localStorage.getItem('lk');if(v&&[...$('lk').options].some(o=>o.value===v)){$('lk').value=v;$('lka').href=v}}catch(e){}
@@ -489,14 +527,14 @@ let T=[],PL=[];try{T=JSON.parse(localStorage.getItem('pt')||'[]');PL=JSON.parse(
 const sv=()=>{try{localStorage.setItem('pt',JSON.stringify(T));localStorage.setItem('pl',JSON.stringify(PL));localStorage.setItem('j',JSON.stringify(J))}catch(e){}};
 function manage(){let ch=0;const m=+$('mu').value,cur=mkey();T.forEach(o=>{o.mk=o.mk||cur});PL.forEach(p=>{p.mk=p.mk||cur});
  T=T.filter(o=>{if(o.mk!==cur)return true;for(const x of data){if(x.time<=o.t)continue;const hs=o.d>0?x.low<=o.sl:x.high>=o.sl,ht=o.d>0?x.high>=o.tp:x.low<=o.tp;
-  if(hs||ht){const ex=hs?o.sl:o.tp;J.push({d:o.d,e:o.e,x:ex,p:(ex-o.e)*o.d*m});ch=1;return false}}return true});
+  if(hs||ht){const ex=hs?o.sl:o.tp,pnl=(ex-o.e)*o.d*(o.m||m);J.push({d:o.d,e:o.e,x:ex,p:pnl,mk:o.mk,q:o.q});ch=1;closeAlert(o,ex,hs,pnl);return false}}return true});
  PL.forEach(p=>{if(p.done||p.mk!==cur)return;const x=data.find(x=>x.time>=p.t+p.sec);if(x){p.done=1;p.ok=p.dir?Math.sign(x.close-p.price)===p.dir:null;ch=1}});
  if(ch){sv();jr()}
  const last=data.at(-1).close;
- $('op').innerHTML=T.length?'<div class="mu" style="font-size:12px;margin:4px 0">Abiertas (simuladas)</div>'+T.map((o,i)=>o.mk===cur?`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)} <span class="mu" style="font-size:11px">${esc(mname(o.mk))}</span></span><b class="${(last-o.e)*o.d>=0?'up':'dn'}">${f((last-o.e)*o.d*m)}</b><button data-c="${i}" style="min-height:0;padding:2px 8px">✕</button></div>`:`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)} <span class="mu" style="font-size:11px">${esc(mname(o.mk))}</span></span><span class="mu" style="font-size:11px">⏸ en pausa: abre ${esc(mname(o.mk))} para seguirla</span></div>`).join(''):'';
+ $('op').innerHTML=T.length?'<div class="mu" style="font-size:12px;margin:4px 0">Abiertas (simuladas)</div>'+T.map((o,i)=>o.mk===cur?`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)} <span class="mu" style="font-size:11px">${esc(mname(o.mk))}</span></span><b class="${(last-o.e)*o.d>=0?'up':'dn'}">${f((last-o.e)*o.d*(o.m||m))}</b><button data-c="${i}" style="min-height:0;padding:2px 8px">✕</button></div>`:`<div class="row"><span>${o.d>0?'C':'V'} ${f(o.e)} <span class="mu" style="font-size:11px">${esc(mname(o.mk))}</span></span><span class="mu" style="font-size:11px">⏸ en pausa: abre ${esc(mname(o.mk))} para seguirla</span></div>`).join(''):'';
  const ev=PL.filter(p=>p.done&&p.ok!==null&&p.mk===cur),ok=ev.filter(p=>p.ok).length;
  $('pa').textContent=ev.length?`Predicciones evaluadas en ${mname(cur)}: ${ok}/${ev.length} aciertos (${f(ok/ev.length*100,0)}%)`:`Predicciones evaluadas en ${mname(cur)}: aún ninguna`}
-$('op').onclick=e=>{const i=e.target.dataset.c;if(i==null)return;const o=T[i];if(o.mk!==mkey())return;const l=data.at(-1).close;J.push({d:o.d,e:o.e,x:l,p:(l-o.e)*o.d*+$('mu').value});T.splice(i,1);sv();jr();manage()};
+$('op').onclick=e=>{const i=e.target.dataset.c;if(i==null)return;const o=T[i];if(o.mk!==mkey())return;const l=data.at(-1).close;J.push({d:o.d,e:o.e,x:l,p:(l-o.e)*o.d*(o.m||+$('mu').value),mk:o.mk,q:o.q});T.splice(i,1);sv();jr();manage()};
 function sheet(){const P=window.P,u=P.dir>0,d=P.dir<0,tm=HN*tf,hz=tm>=1440?f(tm/1440,1)+' días':tm>=60?f(tm/60,1)+' h':tm+' min';
  $('pb').innerHTML=`<div class="big ${u?'up':d?'dn':''}">${u?'▲ ALCISTA':d?'▼ BAJISTA':'◆ NEUTRAL'} <span class="mu" style="font-size:13px">${P.weak?'sin ventaja':P.cb&&P.cb.c!==null?`confianza ${f(P.conf,0)}% <span style="font-size:11px">(real, ${P.cb.n} casos ${P.cb.k})</span>`:'confianza sin datos suficientes'}</span></div>
  <div class="mu" style="font-size:12px">Mercado analizado: <b style="color:var(--tx)">${esc(mname(P.mk))}</b> · ${TFN[P.tf]||P.tf+'m'} · actualizado ${new Date(P.at).toLocaleTimeString()}</div>
@@ -516,7 +554,7 @@ function nextP(){const e=$('pnx');if(!e)return;const r=Math.max(0,PEVERY-(Date.n
 setInterval(()=>{if($('pm').classList.contains('on'))nextP();if(window.P&&Date.now()-PT>=PEVERY&&data.length)predictUI()},1000);
 $('fab').onclick=()=>{sheet();$('pm').classList.add('on')};$('pc').onclick=()=>$('pm').classList.remove('on');
 $('pm').onclick=e=>{if(e.target===$('pm'))$('pm').classList.remove('on')};
-function trade(d){const P=window.P,A=P.A,p=data.at(-1).close;/* entra al precio actual */T.push({d,e:p,sl:p-d*1.5*A,tp:p+d*3*A,t:data.at(-1).time,mk:P.mk,tf});PL.push({t:data.at(-1).time,dir:P.dir,price:p,sec:HN*tf*60,done:0,mk:P.mk});sv();$('pm').classList.remove('on');manage();toast((d>0?'▲ COMPRA':'▼ VENTA')+' simulada a '+f(p)+' · SL '+f(p-d*1.5*A))}
+function trade(d){const P=window.P,A=P.A,p=data.at(-1).close;/* entra al precio actual */T.push({d,e:p,sl:p-d*1.5*A,tp:p+d*3*A,t:data.at(-1).time,mk:P.mk,tf,m:+$('mu').value,q:qlab(1)});PL.push({t:data.at(-1).time,dir:P.dir,price:p,sec:HN*tf*60,done:0,mk:P.mk});sv();$('pm').classList.remove('on');manage();toast((d>0?'▲ COMPRA':'▼ VENTA')+' simulada a '+f(p)+' · SL '+f(p-d*1.5*A))}
 $('pbu').onclick=()=>trade(1);$('pse').onclick=()=>trade(-1);
 
 /* ---------- Tiempo real: token de oro PAXG (1 PAXG = 1 onza troy), varias fuentes sin clave ---------- */
