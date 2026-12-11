@@ -80,14 +80,16 @@ def candles(tf: str = "15"):
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(BASE, "index.html"))
+    return FileResponse(os.path.join(BASE, "index.html"), headers={"Cache-Control": "no-cache"})
 
 
 # --- Archivos PWA (instalable en el celular) ---
 STATIC = {"/manifest.json": ("manifest.json", "application/manifest+json"),
           "/sw.js": ("sw.js", "application/javascript"),
           "/icon-192.png": ("icon-192.png", "image/png"),
-          "/icon-512.png": ("icon-512.png", "image/png")}
+          "/icon-512.png": ("icon-512.png", "image/png"),
+          "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+          "/app.css": ("app.css", "text/css; charset=utf-8")}
 
 def _serve(path):
     name, mime = STATIC[path]
@@ -316,3 +318,104 @@ def analisis(ia: int = 0):
         except Exception as e:
             raise HTTPException(502, f"Error de la IA: {e}")
     return inf
+
+
+# =====================================================================
+# CALENDARIO ECONÓMICO (Forex Factory, feed público semanal)
+# =====================================================================
+_cal_cache: dict = {}
+
+
+@app.get("/api/calendario")
+def calendario():
+    """Eventos de esta semana en USD de impacto alto y medio (los que mueven el oro)."""
+    hit = _cal_cache.get("c")
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    try:
+        r = httpx.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json", timeout=15,
+                      headers={"User-Agent": "Mozilla/5.0 (OroAnalyzer)"})
+        r.raise_for_status()
+        ev = []
+        for e in r.json():
+            if e.get("country") != "USD" or e.get("impact") not in ("High", "Medium"):
+                continue
+            try:
+                t = int(datetime.fromisoformat(e["date"]).timestamp())
+            except Exception:
+                continue
+            ev.append({"t": t, "titulo": e.get("title", ""), "impacto": e.get("impact"),
+                       "pronostico": e.get("forecast", ""), "anterior": e.get("previous", "")})
+        ev.sort(key=lambda x: x["t"])
+        payload = {"fuente": "Forex Factory", "eventos": ev}
+        _cal_cache["c"] = (time.time(), payload)
+        return payload
+    except Exception as e:
+        if hit:
+            return hit[1]
+        raise HTTPException(502, f"No pude leer el calendario: {e}")
+
+
+# =====================================================================
+# ACCESO CON CONTRASEÑA (opcional): se activa con la variable APP_PASSWORD
+# =====================================================================
+import hashlib
+import hmac
+from urllib.parse import parse_qs
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+APP_PASSWORD = os.getenv("APP_PASSWORD", "").strip()
+_COOKIE = "oro_auth"
+_LIBRES = {"/login", "/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png"}
+
+
+def _token():
+    return hmac.new(APP_PASSWORD.encode(), b"oro-analyzer", hashlib.sha256).hexdigest()
+
+
+_LOGIN = """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oro Analyzer · Acceso</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0A0E17;color:#E2E8F0;font:15px system-ui,sans-serif}
+form{background:#111827;border:1px solid #1E293B;border-radius:14px;padding:28px;width:min(340px,90vw);display:grid;gap:14px}
+h1{margin:0;font-size:18px}.logo{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;font-weight:800;color:#0A0E17;background:linear-gradient(135deg,#F3D27A,#C9962B)}
+input{padding:11px 12px;border-radius:8px;border:1px solid #1E293B;background:#0F1623;color:#E2E8F0;font:inherit}
+button{padding:11px;border:0;border-radius:8px;background:#3B82F6;color:#fff;font-weight:700;font:inherit;cursor:pointer}
+p{margin:0;color:#EF4444;font-size:13px}</style></head><body><form method="post" action="/login">
+<div class="logo">Au</div><h1>Oro Analyzer</h1>%ERR%<input type="password" name="password" placeholder="Contraseña" autofocus autocomplete="current-password">
+<button>Entrar</button></form></body></html>"""
+
+
+@app.middleware("http")
+async def _proteger(request: Request, call_next):
+    if not APP_PASSWORD or request.url.path in _LIBRES:
+        return await call_next(request)
+    if hmac.compare_digest(request.cookies.get(_COOKIE, ""), _token()):
+        return await call_next(request)
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "Falta iniciar sesión"}, status_code=401)
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.get("/login", include_in_schema=False)
+def login_form():
+    if not APP_PASSWORD:
+        return RedirectResponse("/", status_code=303)
+    return HTMLResponse(_LOGIN.replace("%ERR%", ""))
+
+
+@app.post("/login", include_in_schema=False)
+async def login(request: Request):
+    pw = parse_qs((await request.body()).decode()).get("password", [""])[0]
+    if APP_PASSWORD and hmac.compare_digest(pw, APP_PASSWORD):
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie(_COOKIE, _token(), max_age=400 * 86400, httponly=True, secure=True, samesite="lax")
+        return r
+    return HTMLResponse(_LOGIN.replace("%ERR%", "<p>Contraseña incorrecta</p>"), status_code=401)
+
+
+@app.get("/logout", include_in_schema=False)
+def logout():
+    r = RedirectResponse("/login", status_code=303)
+    r.delete_cookie(_COOKIE)
+    return r
