@@ -2182,6 +2182,52 @@ setInterval(() => {
     q.className = "qc " + (ch >= 0 ? "up" : "dn");
   } catch (e) {}
 }, 1000);
+/* ---------- Telegram: avisos con la app cerrada (los envía el servidor, ver bot.py) ---------- */
+let TGP = 0;
+async function tgUI() {
+  const e = $("tgb");
+  try {
+    const r = await fetch("/api/telegram/estado");
+    if (!r.ok) throw 0;
+    const j = await r.json();
+    if (!j.configurado) {
+      e.innerHTML = `<div class="tgm">📲 <b>Telegram:</b> agrega <code>TELEGRAM_TOKEN</code> en Render para recibir avisos con la app cerrada.</div>`;
+      return;
+    }
+    if (!j.bot) {
+      e.innerHTML = `<div class="tgm dn">📲 Telegram: el token no funciona (${esc(j.error || "revisa TELEGRAM_TOKEN en Render")}).</div>`;
+      return;
+    }
+    if (!j.vinculado) {
+      e.innerHTML = `<a class="btn tgl" id="tgl" href="${j.link}" target="_blank" rel="noopener">📲 Vincular Telegram</a><div class="tgm">Se abre Telegram con tu bot @${esc(j.bot)}: toca <b>Iniciar</b>.</div>`;
+      $("tgl").onclick = () => {
+        TGP = Date.now();
+      };
+      return;
+    }
+    e.innerHTML = `<div class="tgok">✅ <b>Telegram vinculado</b> · @${esc(j.bot)}<br><span>${j.tfs.join(", ")} · avisos ${j.min === 3 ? "★★★" : "★★ o mejores"}${j.pausa ? " · 🔕 en pausa" : ""}</span></div>
+      ${j.fijo ? "" : `<div class="tgm">📌 Para que no se pierda al actualizar el servidor, agrega en Render la variable <code>TELEGRAM_CHAT_ID</code> que te mandó el bot.</div>`}
+      <button id="tgp">Enviar mensaje de prueba</button>`;
+    $("tgp").onclick = async () => {
+      const r2 = await fetch("/api/telegram/prueba", { method: "POST" });
+      toast(r2.ok ? "Mensaje de prueba enviado a Telegram" : "No pude enviar la prueba");
+    };
+  } catch (er) {
+    e.innerHTML = "";
+  }
+}
+tgUI();
+let TGL = 0;
+setInterval(() => {
+  /* cada 5 s solo justo después de tocar «Vincular»; si no, cada 2 min */
+  const now = Date.now();
+  if (document.hidden) return;
+  if (now - TGP < 180000 || now - TGL > 120000) {
+    TGL = now;
+    tgUI();
+  }
+}, 5000);
+
 /* ---------- Alertas de los mejores momentos de entrada ---------- */
 const ALR = Object.assign(
   { min: 2, close: true },

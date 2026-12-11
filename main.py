@@ -419,3 +419,14 @@ def logout():
     r = RedirectResponse("/login", status_code=303)
     r.delete_cookie(_COOKIE)
     return r
+
+
+# =====================================================================
+# BOT DE TELEGRAM (se activa con la variable TELEGRAM_TOKEN) · ver bot.py
+# =====================================================================
+try:  # si el bot fallara por cualquier motivo, la app sigue funcionando igual
+    import bot as _bot
+
+    _bot.setup(app, from_yahoo=from_yahoo, calendario=calendario, informe=construir_informe)
+except Exception as _e:  # pragma: no cover
+    print("Bot de Telegram desactivado:", _e)

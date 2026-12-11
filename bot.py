@@ -1,0 +1,659 @@
+"""Oro Analyzer · bot de Telegram.
+
+Vigila el oro (XAU/USDT de Binance Futuros) desde el servidor aunque la app esté cerrada y avisa por Telegram:
+  - entradas de calidad (★★ o ★★★) con entrada, SL y TP
+  - «preparado» cuando una señal espera retroceso a la EMA 20
+  - noticias de alto impacto 15 min antes
+  - resumen al abrir Londres (07:00 UTC) y Nueva York (13:30 UTC), de lunes a viernes
+
+Usa la MISMA lógica que la app (app.js): confluencia de 5 factores, perfiles por temporalidad,
+filtros, calidad de 6 comprobaciones y predicción calibrada.
+
+Variables de entorno (Render → Environment):
+  TELEGRAM_TOKEN    token que da @BotFather (obligatorio para activar el bot)
+  TELEGRAM_CHAT_ID  tu chat (el bot te lo dice al vincular; ponlo para que no se pierda al actualizar)
+  TG_TFS            temporalidades a vigilar, en minutos, separadas por coma (por defecto: 15)
+  TG_MIN            estrellas mínimas para avisar: 2 o 3 (por defecto: 2)
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import math
+import os
+import time
+from datetime import datetime, timezone
+
+import httpx
+from fastapi import HTTPException
+
+TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+API = f"https://api.telegram.org/bot{TOKEN}"
+STATE_FILE = os.path.join(os.path.dirname(__file__), ".bot_state.json")
+IVL = {1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d"}
+TFN = {1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1D"}
+UPKS = {1: 5, 5: 3, 15: 4, 60: 4, 240: 6, 1440: 5}
+HN = 10
+MIN_CONF = 4
+RR = 2.0
+
+# Perfiles recomendados (iguales a la app)
+PROFILES = {
+    5: dict(entry="brk", stop="str", noAsia=True, htf=True, adx=True, nombre="ruptura, stop por estructura, todos los filtros"),
+    15: dict(entry="ret", stop="atr", noAsia=True, htf=False, adx=False, nombre="retroceso a la EMA 20, stop 1.5×ATR, sin Asia"),
+    60: dict(entry="brk", stop="str", noAsia=True, htf=False, adx=False, nombre="ruptura, stop por estructura, sin Asia"),
+}
+
+
+def eff(tf):
+    return PROFILES.get(tf, dict(entry="brk", stop="atr", noAsia=tf <= 60, htf=False, adx=False, nombre="ruptura, stop 1.5×ATR"))
+
+
+# ------------------------------------------------------------------ indicadores (idénticos a app.js)
+def ema(a, n):
+    k, out, e = 2 / (n + 1), [], a[0]
+    for i, x in enumerate(a):
+        if i:
+            e = x * k + e * (1 - k)
+        out.append(e)
+    return out
+
+
+def rsi(c, n=14):
+    o = [50.0] * len(c)
+    g = l = 0.0
+    for i in range(1, len(c)):
+        d = c[i] - c[i - 1]
+        u, w = max(d, 0), max(-d, 0)
+        if i <= n:
+            g += u / n
+            l += w / n
+        else:
+            g = (g * (n - 1) + u) / n
+            l = (l * (n - 1) + w) / n
+        o[i] = 100 - 100 / (1 + g / l) if l else 100.0
+    return o
+
+
+def atr(d, n=14):
+    o, a = [], 0.0
+    for i, x in enumerate(d):
+        tr = x["high"] - x["low"] if i == 0 else max(x["high"] - x["low"], abs(x["high"] - d[i - 1]["close"]), abs(x["low"] - d[i - 1]["close"]))
+        a = a + tr / n if i < n else (a * (n - 1) + tr) / n
+        o.append(a)
+    return o
+
+
+def macd_h(c):
+    e12, e26 = ema(c, 12), ema(c, 26)
+    m = [a - b for a, b in zip(e12, e26)]
+    s = ema(m, 9)
+    return [a - b for a, b in zip(m, s)]
+
+
+def bb_mid(c, n=20):
+    return [c[i] if i < n else sum(c[i - n + 1:i + 1]) / n for i in range(len(c))]
+
+
+def adx(d, n=14):
+    L = len(d)
+    o = [0.0] * L
+    tr = pd = md = ad = 0.0
+    for i in range(1, L):
+        u = d[i]["high"] - d[i - 1]["high"]
+        w = d[i - 1]["low"] - d[i]["low"]
+        t = max(d[i]["high"] - d[i]["low"], abs(d[i]["high"] - d[i - 1]["close"]), abs(d[i]["low"] - d[i - 1]["close"]))
+        P = u if (u > w and u > 0) else 0
+        M = w if (w > u and w > 0) else 0
+        if i <= n:
+            tr += t; pd += P; md += M
+        else:
+            tr = tr - tr / n + t; pd = pd - pd / n + P; md = md - md / n + M
+        a = 100 * pd / tr if tr else 0
+        b = 100 * md / tr if tr else 0
+        dx = 100 * abs(a - b) / (a + b) if a + b else 0
+        ad = (ad * (i - 1) + dx) / i if i < 2 * n else (ad * (n - 1) + dx) / n
+        o[i] = ad
+    return o
+
+
+def htf(d, sec, k):
+    s2, b, idx = sec * k, [], []
+    for x in d:
+        t = math.floor(x["time"] / s2) * s2
+        if b and b[-1][0] == t:
+            b[-1][1] = x["close"]
+        else:
+            b.append([t, x["close"]])
+        idx.append(len(b) - 1)
+    c = [x[1] for x in b]
+    e1, e2 = ema(c, 20), ema(c, 50)
+    return [(1 if e1[j - 1] > e2[j - 1] else -1) if j > 0 else 0 for j in idx]
+
+
+def sign(x):
+    return (x > 0) - (x < 0)
+
+
+def utc_hour(t):
+    return datetime.fromtimestamp(t, timezone.utc).hour
+
+
+# ------------------------------------------------------------------ señales (idénticas a app.js)
+def signals(d, tf):
+    """Señales sobre velas CERRADAS. Devuelve (señales, preparado)."""
+    E = eff(tf)
+    c = [x["close"] for x in d]
+    e20, e50, e200 = ema(c, 20), ema(c, 50), ema(c, 200)
+    R, A, H, B = rsi(c), atr(d), macd_h(c), bb_mid(c)
+    X = adx(d) if E["adx"] else None
+    T = htf(d, tf * 60, UPKS[tf]) if E["htf"] and tf in UPKS else None
+    L, out, last, pend = len(d), [], -99, None
+    for i in range(210, L):
+        if i - last < 6:
+            continue
+        b = s = 0
+        if e20[i] > e50[i] and c[i] > e200[i]: b += 1
+        if e20[i] < e50[i] and c[i] < e200[i]: s += 1
+        if 50 < R[i] < 70 and R[i] > R[i - 1]: b += 1
+        if 30 < R[i] < 50 and R[i] < R[i - 1]: s += 1
+        if H[i] > 0 and H[i] > H[i - 1]: b += 1
+        if H[i] < 0 and H[i] < H[i - 1]: s += 1
+        if c[i] > B[i]: b += 1
+        if c[i] < B[i]: s += 1
+        w = d[i - 10:i]
+        if c[i] > max(q["high"] for q in w): b += 1
+        if c[i] < min(q["low"] for q in w): s += 1
+        dr = 1 if (b >= MIN_CONF and b > s) else -1 if (s >= MIN_CONF and s > b) else 0
+        if not dr:
+            continue
+        h = utc_hour(d[i]["time"])
+        if E["noAsia"] and tf <= 60 and (h < 7 or h >= 20):
+            continue
+        if X and X[i] < 20:
+            continue
+        if T and T[i] != dr:
+            continue
+        j, e, fill = i, c[i], False
+        if E["entry"] == "ret":
+            j, inv = -1, False
+            for k in range(i + 1, min(L - 1, i + 6) + 1):
+                lv = e20[k - 1]
+                if (dr > 0 and d[k]["low"] <= lv) or (dr < 0 and d[k]["high"] >= lv):
+                    j = k
+                    e = min(d[k]["open"], lv) if dr > 0 else max(d[k]["open"], lv)
+                    break
+                if (dr > 0 and d[k]["close"] < e50[k]) or (dr < 0 and d[k]["close"] > e50[k]):
+                    inv = True
+                    break
+            if j < 0:
+                last = i
+                if not inv and i + 6 > L - 1:
+                    pend = dict(dir=dr, i=i, time=d[i]["time"], lv=e20[L - 1], left=i + 6 - L + 1, score=max(b, s), h=h)
+                continue
+            fill = True
+        rk = 1.5 * A[i]
+        if E["stop"] == "str":
+            ww = d[max(0, j - 10):j + 1]
+            ext = min(q["low"] for q in ww) if dr > 0 else max(q["high"] for q in ww)
+            rk = min(max(abs(e - ext) + 0.1 * A[i], 0.5 * A[i]), 3 * A[i])
+        last = j
+        out.append(dict(i=j, si=i, time=d[j]["time"], dir=dr, entry=e, sl=e - dr * rk, tp1=e + dr * RR * rk,
+                        tp2=e + dr * (RR + 1) * rk, risk=rk, score=max(b, s), h=h, fill=fill))
+    return out, pend
+
+
+def levels(d):
+    hi, lo = [], []
+    for i in range(5, len(d) - 5):
+        h = l = True
+        for k in range(1, 6):
+            if d[i]["high"] <= d[i - k]["high"] or d[i]["high"] <= d[i + k]["high"]: h = False
+            if d[i]["low"] >= d[i - k]["low"] or d[i]["low"] >= d[i + k]["low"]: l = False
+        if h: hi.append(d[i]["high"])
+        if l: lo.append(d[i]["low"])
+    p, o = d[-1]["close"], []
+    o += sorted([x for x in hi[-40:] if x > p])[:2]
+    o += sorted([x for x in lo[-40:] if x < p], reverse=True)[:2]
+    sg = d[-150:]
+    Hh, Ll = max(x["high"] for x in sg), min(x["low"] for x in sg)
+    o += [Ll + (Hh - Ll) * r for r in (0.382, 0.5, 0.618)]
+    return o
+
+
+def predict_dir(d):
+    """Dirección de la predicción calibrada (0 si no hay ventaja), como en la app."""
+    c = [x["close"] for x in d]
+    F = dict(c=c, e20=ema(c, 20), e50=ema(c, 50), e200=ema(c, 200), R=rsi(c), H=macd_h(c), A=atr(d), B=bb_mid(c))
+
+    def sc(i):
+        y = c[i - 19:i + 1]
+        m = sum(y) / 20
+        sl = sum((k - 9.5) * (v - m) for k, v in enumerate(y)) / 665
+        H = F["H"]
+        R = F["R"][i]
+        fs = [1 if F["e20"][i] > F["e50"][i] else -1,
+              1 if c[i] > F["e200"][i] else -1,
+              0.5 * sign(H[i]) + 0.5 * sign(H[i] - H[i - 1]),
+              -0.5 if R > 70 else 0.5 if R < 30 else (R - 50) / 25,
+              max(-1, min(1, sl * 20 / F["A"][i])),
+              0.5 if c[i] > F["B"][i] else -0.5]
+        return sum(fs) / 5.5
+
+    L = len(d)
+    s = sc(L - 1)
+    dr = 0 if abs(s) < 0.25 else sign(s)
+    if not dr:
+        return 0, None
+    cs = []
+    for i in range(max(210, L - 700), L - HN):
+        v = sc(i)
+        if abs(v) < 0.25:
+            continue
+        cs.append((v, sign(c[i + HN] - c[i]) == sign(v)))
+    sim = [x for x in cs if sign(x[0]) == sign(s) and abs(abs(x[0]) - abs(s)) <= 0.15]
+    if len(sim) < 20:
+        sim = [x for x in cs if sign(x[0]) == sign(s)]
+    if len(sim) < 20:
+        return dr, None
+    conf = sum(1 for x in sim if x[1]) / len(sim) * 100
+    return (0 if conf < 50 else dr), conf
+
+
+def quality(d, g, tf, pdir):
+    i = g["i"]
+    A = atr(d)[i]
+    T = htf(d, tf * 60, UPKS[tf]) if tf in UPKS else None
+    X = adx(d)
+    lv = levels(d)
+    h = g["h"]
+    ck = [(g["score"] >= 5, "Confluencia completa (5/5)"),
+          (bool(T) and T[i] == g["dir"], "A favor de la temporalidad mayor"),
+          (7 <= h < 20, "Sesión de Londres o Nueva York"),
+          (X[i] >= 20, "Mercado con tendencia (ADX ≥ 20)"),
+          (any(abs(p - g["entry"]) <= 0.6 * A for p in lv), "Cerca de un nivel clave"),
+          (pdir == g["dir"], "La predicción va a favor")]
+    k = sum(1 for x in ck if x[0])
+    st = 3 if k >= 5 else 2 if k >= 4 else 1
+    return dict(ck=ck, k=k, st=st, lab="Excelente" if st == 3 else "Buena" if st == 2 else "Débil")
+
+
+# ------------------------------------------------------------------ estado
+def _load():
+    try:
+        with open(STATE_FILE) as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+ST = _load()
+ST.setdefault("sent", [])
+ST.setdefault("offset", 0)
+ST.setdefault("pausa", 0)
+ST.setdefault("tfs", [int(x) for x in os.getenv("TG_TFS", "15").replace(" ", "").split(",") if x.isdigit() and int(x) in IVL] or [15])
+ST.setdefault("min", 3 if os.getenv("TG_MIN", "2").strip() == "3" else 2)
+ENV_CHAT = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+if ENV_CHAT:
+    ST["chat"] = ENV_CHAT
+INFO = {"bot": None, "error": None, "ultima": None, "precios": {}}
+
+
+def _save():
+    ST["sent"] = ST["sent"][-500:]
+    try:
+        with open(STATE_FILE, "w") as fh:
+            json.dump(ST, fh)
+    except Exception:
+        pass
+
+
+def link_code():
+    return hmac.new(TOKEN.encode(), b"vincular-oro", hashlib.sha256).hexdigest()[:10]
+
+
+def fmt(x, n=1):
+    return f"{x:,.{n}f}"
+
+
+# ------------------------------------------------------------------ Telegram
+async def tg(cli, method, **params):
+    r = await cli.post(f"{API}/{method}", json=params, timeout=40)
+    j = r.json()
+    if not j.get("ok"):
+        raise RuntimeError(j.get("description", "error de Telegram"))
+    return j["result"]
+
+
+async def send(cli, text, force=False):
+    if not ST.get("chat"):
+        return False
+    if not force and ST.get("pausa", 0) > time.time():
+        return False
+    await tg(cli, "sendMessage", chat_id=ST["chat"], text=text, parse_mode="HTML", disable_web_page_preview=True)
+    return True
+
+
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/resumen — resumen del mercado\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+         "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
+
+
+async def handle(cli, msg, deps):
+    chat = str(msg["chat"]["id"])
+    text = (msg.get("text") or "").strip()
+    cmd, *args = (text.split() or [""])
+    cmd = cmd.split("@")[0].lower()
+    if cmd == "/start":
+        if args and hmac.compare_digest(args[0], link_code()):
+            ST["chat"] = chat
+            _save()
+            extra = "" if ENV_CHAT == chat else (f"\n\n📌 Para que no se pierda cuando el servidor se actualice, agrega en Render → Environment la variable "
+                                                 f"<code>TELEGRAM_CHAT_ID</code> con el valor <code>{chat}</code>.")
+            await tg(cli, "sendMessage", chat_id=chat, parse_mode="HTML",
+                     text=f"✅ <b>Telegram vinculado con Oro Analyzer.</b>\nTe avisaré de entradas {'★★★' if ST['min'] == 3 else '★★ o mejores'} en "
+                          f"{', '.join(TFN[t] for t in ST['tfs'])}, noticias de alto impacto y resúmenes de sesión.{extra}\n\n{AYUDA}")
+        elif ST.get("chat") != chat:
+            await tg(cli, "sendMessage", chat_id=chat, text="Para vincular este chat, abre la app Oro Analyzer y toca «Vincular Telegram».")
+        return
+    if ST.get("chat") != chat:
+        return  # solo responde al chat vinculado
+    if cmd == "/ayuda" or cmd == "/help":
+        await send(cli, AYUDA, True)
+    elif cmd == "/minimo" and args and args[0] in ("2", "3"):
+        ST["min"] = int(args[0]); _save()
+        await send(cli, f"Listo: avisaré de entradas {'★★★ (excelentes)' if ST['min'] == 3 else '★★ o mejores'}.", True)
+    elif cmd == "/tf":
+        tfs = [int(a) for a in args if a.isdigit() and int(a) in (1, 5, 15, 60, 240)]
+        if tfs:
+            ST["tfs"] = sorted(set(tfs)); _save()
+        await send(cli, f"Vigilando: {', '.join(TFN[t] for t in ST['tfs'])}. (Opciones: 1 5 15 60 240)", True)
+    elif cmd == "/pausa":
+        hrs = float(args[0]) if args and args[0].replace(".", "", 1).isdigit() else 24 * 365
+        ST["pausa"] = time.time() + hrs * 3600; _save()
+        await send(cli, "🔕 Avisos en pausa " + (f"por {args[0]} h." if args else "hasta que escribas /reanudar."), True)
+    elif cmd == "/reanudar":
+        ST["pausa"] = 0; _save()
+        await send(cli, "🔔 Avisos reanudados.", True)
+    elif cmd == "/estado":
+        await send(cli, await estado_txt(cli, deps), True)
+    elif cmd == "/resumen":
+        await send(cli, await resumen_txt(deps), True)
+    else:
+        await send(cli, AYUDA, True)
+
+
+# ------------------------------------------------------------------ mercado
+async def klines(cli, tf):
+    r = await cli.get("https://fapi.binance.com/fapi/v1/klines", params={"symbol": "XAUUSDT", "interval": IVL[tf], "limit": 1000}, timeout=20)
+    r.raise_for_status()
+    now_ms = time.time() * 1000
+    d = [dict(time=x[0] // 1000, open=float(x[1]), high=float(x[2]), low=float(x[3]), close=float(x[4]), volume=float(x[5]))
+         for x in r.json() if x[6] < now_ms]  # solo velas cerradas
+    if len(d) < 260:
+        raise RuntimeError("pocos datos de XAU/USDT")
+    return d
+
+
+_off = {"t": 0, "v": None}
+
+
+def gc_offset(deps, d15):
+    """Diferencia reciente GC=F − XAU/USDT (mediana de las últimas ~3 h)."""
+    _off["t"] = time.time()
+    try:
+        gc, _ = deps["from_yahoo"]("15")
+        m = {x["time"]: x for x in d15}
+        lastT = gc[-1]["time"]
+        df = []
+        for x in gc:
+            p = m.get(x["time"])
+            if p and x["time"] >= lastT - 3 * 3600:
+                df += [x["open"] - p["open"], x["close"] - p["close"]]
+        if len(df) >= 4:
+            df.sort()
+            _off["v"] = df[len(df) // 2]
+    except Exception:
+        pass
+    return _off["v"]
+
+
+async def offset_for(cli, deps, tf, d):
+    """Ajuste a GC1! (se recalcula cada 5 min con velas de 15m)."""
+    if time.time() - _off["t"] >= 300:
+        d15 = d if tf == 15 else await klines(cli, 15)
+        await asyncio.to_thread(gc_offset, deps, d15)
+    return _off["v"]
+
+
+def news_block(cal):
+    now = time.time()
+    for e in cal:
+        if e["impacto"] == "High" and e["t"] - now <= 1800 and now - e["t"] <= 900:
+            return e
+    return None
+
+
+async def get_cal(deps):
+    try:
+        return (await asyncio.to_thread(deps["calendario"]))["eventos"]
+    except Exception:
+        return []
+
+
+def px(v, off):
+    return fmt(v + off) if off is not None else fmt(v)
+
+
+def mk_label(off):
+    return "GC1!" if off is not None else "XAU/USDT"
+
+
+def entry_msg(tf, g, Q, off, d):
+    side = "▲ COMPRA" if g["dir"] > 0 else "▼ VENTA"
+    ok = [t for v, t in Q["ck"] if v]
+    lines = [f"<b>{side} {'★' * Q['st']}{'☆' * (3 - Q['st'])} {Q['lab']}</b> · {mk_label(off)} {TFN[tf]}",
+             f"Entrada <b>{px(g['entry'], off)}</b> · SL <b>{px(g['sl'], off)}</b>",
+             f"TP1 <b>{px(g['tp1'], off)}</b> · TP2 {px(g['tp2'], off)}",
+             "✔ " + " · ".join(ok[:4]),
+             f"Riesgo: 1 GC ≈ ${fmt(g['risk'] * 100, 0)} · 1 MGC ≈ ${fmt(g['risk'] * 10, 0)}",
+             f"<i>Perfil {TFN[tf]}: {eff(tf)['nombre']}.</i>"]
+    if off is not None:
+        lines.append(f"<i>XAU/USDT {fmt(d[-1]['close'])} · ajuste GC1! {off:+.1f}</i>")
+    lines.append("⚠️ Apoyo al análisis, no es asesoría. Opera con tu propio criterio.")
+    return "\n".join(lines)
+
+
+def pend_msg(tf, p, off, d):
+    side = "COMPRAR" if p["dir"] > 0 else "VENDER"
+    A = atr(d)[-1]
+    E = eff(tf)
+    rk = 1.5 * A
+    if E["stop"] == "str":
+        ww = d[-11:]
+        ext = min(q["low"] for q in ww) if p["dir"] > 0 else max(q["high"] for q in ww)
+        rk = min(max(abs(p["lv"] - ext) + 0.1 * A, 0.5 * A), 3 * A)
+    sl, tp = p["lv"] - p["dir"] * rk, p["lv"] + p["dir"] * RR * rk
+    return (f"<b>⏳ PREPARADO PARA {side}</b> · {mk_label(off)} {TFN[tf]}\n"
+            f"Señal confirmada. Entrada si el precio vuelve a <b>{px(p['lv'], off)}</b> (EMA 20).\n"
+            f"SL ≈ {px(sl, off)} · TP1 ≈ {px(tp, off)}\n"
+            f"Se cancela en {p['left']} vela{'s' if p['left'] != 1 else ''} o si cruza la EMA 50. Te aviso si entra.")
+
+
+async def check_tf(cli, tf, deps, cal, warm):
+    d = await klines(cli, tf)
+    off = await offset_for(cli, deps, tf, d)
+    S, P = await asyncio.to_thread(signals, d, tf)
+    INFO["precios"][TFN[tf]] = d[-1]["close"]
+    n = len(d) - 1
+    blk = news_block(cal)
+    g = S[-1] if S else None
+    if g and g["i"] == n:
+        key = f"e:{tf}:{g['time']}"
+        if key not in ST["sent"]:
+            ST["sent"].append(key)
+            if not warm and not blk:
+                pdir, _ = await asyncio.to_thread(predict_dir, d)
+                Q = await asyncio.to_thread(quality, d, g, tf, pdir)
+                if Q["st"] >= ST["min"] and pdir != -g["dir"]:
+                    await send(cli, entry_msg(tf, g, Q, off, d))
+    if P:
+        key = f"p:{tf}:{P['time']}"
+        if key not in ST["sent"]:
+            ST["sent"].append(key)
+            if not warm and not blk:
+                pdir, _ = await asyncio.to_thread(predict_dir, d)
+                if pdir != -P["dir"]:
+                    await send(cli, pend_msg(tf, P, off, d))
+
+
+async def check_news(cli, cal, warm):
+    now = time.time()
+    for e in cal:
+        if e["impacto"] != "High" or not (0 < e["t"] - now <= 900):
+            continue
+        key = f"n:{e['t']}:{e['titulo']}"
+        if key in ST["sent"]:
+            continue
+        ST["sent"].append(key)
+        if not warm:
+            mins = max(1, round((e["t"] - now) / 60))
+            hora = datetime.fromtimestamp(e["t"], timezone.utc).strftime("%H:%M UTC")
+            await send(cli, f"📅 <b>{e['titulo']}</b> en {mins} min ({hora}).\nPronóstico {e.get('pronostico') or '—'} · anterior {e.get('anterior') or '—'}\n"
+                            f"Cuidado con la volatilidad: lo prudente es no abrir operaciones hasta 15 min después.")
+
+
+async def resumen_txt(deps):
+    try:
+        inf = await asyncio.to_thread(deps["informe"])
+    except Exception as e:
+        return f"No pude armar el resumen ahora ({e})."
+    tf = " · ".join(f"{k} {v['tendencia']}" for k, v in inf["tfs"].items())
+    cal = await get_cal(deps)
+    now = time.time()
+    prox = [e for e in cal if e["impacto"] == "High" and now < e["t"] < now + 86400][:3]
+    news = "\n".join(f"• {datetime.fromtimestamp(e['t'], timezone.utc).strftime('%H:%M UTC')} {e['titulo']}" for e in prox) or "• Sin noticias de alto impacto en 24 h"
+    return (f"<b>📋 Resumen GC1!</b> · {inf['precio']:,.1f} · sesgo <b>{inf['sesgo']}</b>\n{tf}\n"
+            f"Resistencias: {' · '.join(fmt(x) for x in inf['resistencias'])}\nSoportes: {' · '.join(fmt(x) for x in inf['soportes'])}\n"
+            f"<b>Noticias</b>\n{news}\n<i>{inf['fuente']}</i>")
+
+
+async def estado_txt(cli, deps):
+    cal = await get_cal(deps)
+    out = []
+    for tf in ST["tfs"]:
+        try:
+            d = await klines(cli, tf)
+            off = await offset_for(cli, deps, tf, d)
+            S, P = await asyncio.to_thread(signals, d, tf)
+            g = S[-1] if S else None
+            line = f"<b>{TFN[tf]}</b> · {mk_label(off)} {px(d[-1]['close'], off)}"
+            if P:
+                line += f"\n⏳ Preparado para {'comprar' if P['dir'] > 0 else 'vender'} si vuelve a {px(P['lv'], off)}"
+            elif g:
+                line += f"\nÚltima señal: {'compra' if g['dir'] > 0 else 'venta'} hace {len(d) - 1 - g['i']} velas"
+            out.append(line)
+        except Exception as e:
+            out.append(f"<b>{TFN[tf]}</b> · sin datos ({e})")
+    blk = news_block(cal)
+    h = datetime.now(timezone.utc).hour
+    pausa = ST.get("pausa", 0) > time.time()
+    return ("<b>Estado</b>\n" + "\n".join(out) +
+            (f"\n📅 {blk['titulo']}: ventana de noticia, señales en pausa" if blk else "") +
+            ("\n🌙 Sesión de Asia: señales en pausa hasta 07:00 UTC" if (h < 7 or h >= 20) else "") +
+            f"\nAvisos: {'🔕 en pausa' if pausa else '🔔 activos'} · mínimo {'★★★' if ST['min'] == 3 else '★★'}")
+
+
+async def check_summary(cli, deps, warm):
+    now = datetime.now(timezone.utc)
+    if now.weekday() >= 5:
+        return
+    for slot, (hh, mm) in {"lon": (7, 0), "ny": (13, 30)}.items():
+        t = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if 0 <= (now - t).total_seconds() < 600:
+            key = f"r:{now.date()}:{slot}"
+            if key not in ST["sent"]:
+                ST["sent"].append(key)
+                if not warm:
+                    titulo = "🇬🇧 Apertura de Londres" if slot == "lon" else "🇺🇸 Apertura de Nueva York"
+                    await send(cli, f"<b>{titulo}</b>\n" + await resumen_txt(deps))
+
+
+# ------------------------------------------------------------------ bucles
+async def updates_loop(deps):
+    async with httpx.AsyncClient() as cli:
+        while True:
+            try:
+                res = await tg(cli, "getUpdates", offset=ST["offset"], timeout=25, allowed_updates=["message"])
+                for u in res:
+                    ST["offset"] = u["update_id"] + 1
+                    if "message" in u:
+                        try:
+                            await handle(cli, u["message"], deps)
+                        except Exception as e:
+                            INFO["error"] = f"comando: {e}"
+                _save()
+            except Exception as e:
+                INFO["error"] = f"Telegram: {e}"
+                await asyncio.sleep(30)  # espera antes de reintentar (token mal puesto, red, etc.)
+
+
+async def market_loop(deps):
+    warm = True  # la primera vuelta solo registra lo que ya había, para no repetir avisos tras reiniciar
+    async with httpx.AsyncClient() as cli:
+        while True:
+            if not ST.get("chat"):  # sin chat vinculado no hay a quién avisar: no gasta recursos
+                await asyncio.sleep(30)
+                continue
+            try:
+                cal = await get_cal(deps)
+                await check_news(cli, cal, warm)
+                for tf in list(ST["tfs"]):
+                    try:
+                        await check_tf(cli, tf, deps, cal, warm)
+                    except Exception as e:
+                        INFO["error"] = f"{TFN.get(tf, tf)}: {e}"
+                await check_summary(cli, deps, warm)
+                INFO["ultima"] = int(time.time())
+                _save()
+            except Exception as e:
+                INFO["error"] = f"mercado: {e}"
+            warm = False
+            await asyncio.sleep(60 - time.time() % 60 + 3)  # justo después de cada cierre de minuto
+
+
+async def _get_me():
+    try:
+        async with httpx.AsyncClient() as cli:
+            INFO["bot"] = (await tg(cli, "getMe"))["username"]
+    except Exception as e:
+        INFO["error"] = f"Token de Telegram: {e}"
+
+
+def setup(app, **deps):
+    @app.get("/api/telegram/estado")
+    async def tg_estado():
+        if not TOKEN:
+            return {"configurado": False}
+        if not INFO["bot"]:
+            await _get_me()
+        return {"configurado": True, "bot": INFO["bot"], "vinculado": bool(ST.get("chat")), "fijo": bool(ENV_CHAT),
+                "link": f"https://t.me/{INFO['bot']}?start={link_code()}" if INFO["bot"] else None,
+                "tfs": [TFN[t] for t in ST["tfs"]], "min": ST["min"], "pausa": ST.get("pausa", 0) > time.time(),
+                "ultima": INFO["ultima"], "error": INFO["error"]}
+
+    @app.post("/api/telegram/prueba")
+    async def tg_prueba():
+        if not TOKEN or not ST.get("chat"):
+            raise HTTPException(400, "Telegram no está vinculado")
+        async with httpx.AsyncClient() as cli:
+            await send(cli, "✅ Prueba de Oro Analyzer: los avisos llegan a este chat.\n" + AYUDA, True)
+        return {"ok": True}
+
+    async def _start():
+        if not TOKEN:
+            return
+        await _get_me()
+        asyncio.create_task(updates_loop(deps))
+        asyncio.create_task(market_loop(deps))
+
+    app.router.on_startup.append(_start)
