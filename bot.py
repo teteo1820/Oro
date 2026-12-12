@@ -539,8 +539,51 @@ def pend_msg(tf, p, off, d):
             f"Señal confirmada. Entrada si el precio vuelve a <b>{px(p['lv'], off)}</b> (EMA 20).\n"
             f"SL ≈ {px(sl, off)} · TP1 ≈ {px(tp, off)}\n"
             f"📏 Máximo {n} {CNOM} (1 {CNOM} ≈ ${fmt(r1, 0)})\n"
-            f"Se cancela en {p['left']} vela{'s' if p['left'] != 1 else ''} o si cruza la EMA 50. Te aviso si entra.\n"
+            f"<b>Todavía no entres.</b> Te mando «✅ CONFIRMADO» si llega a la entrada, o «❌ CANCELADO» si se anula "
+            f"({p['left']} vela{'s' if p['left'] != 1 else ''} o si cruza la EMA 50).\n"
             f"🎲 No es una orden ni algo seguro.")
+
+
+async def hold_txt(cli, tf):
+    """Cuánto mantener, según cuánto tardaron las señales ganadoras en el historial."""
+    try:
+        W, Lo, _ = await long_stats(cli, tf)
+    except Exception:
+        return ""
+    if len(W) + len(Lo) < 8:
+        return ""
+    return (f"⌛ <b>Mantén ~{tmin(pct(W, .5), tf)}</b> (lo normal para llegar al TP1). "
+            f"Si en <b>{tmin(pct(W, .8), tf)}</b> no tocó ni el SL ni el TP1, valora cerrar.")
+
+
+def go_msg(tf, g, Q, off, d, hold):
+    lado = "COMPRA AHORA" if g["dir"] > 0 else "VENDE AHORA"
+    ic = "🟢" if g["dir"] > 0 else "🔴"
+    n, r1 = size_line(g["entry"], g["sl"])
+    L = [f"{ic} <b>CONFIRMADO: {lado}</b> · {mk_label(off)} {TFN[tf]} {'★' * Q['st']}{'☆' * (3 - Q['st'])}",
+         f"Entrada <b>{px(g['entry'], off)}</b> · SL <b>{px(g['sl'], off)}</b> · TP1 <b>{px(g['tp1'], off)}</b>",
+         f"📏 Máximo <b>{n} {CNOM}</b> (riesgo ${fmt(n * r1, 0)})"]
+    if hold:
+        L.append(hold)
+    L.append("🎲 No es algo seguro: gana ~4 de cada 10. Si el precio ya se alejó de la entrada, no lo persigas.")
+    return "\n".join(L)
+
+
+async def verdict(d, g, tf, blk):
+    """¿Se puede entrar con esta señal? Devuelve (ok, motivo, Q)."""
+    pdir, _ = await asyncio.to_thread(predict_dir, d)
+    Q = await asyncio.to_thread(quality, d, g, tf, pdir)
+    if blk:
+        why = f"noticia ({blk['titulo']})" if isinstance(blk, dict) else (f"hora peligrosa: {blk}" if isinstance(blk, str) else "llegaste a tus pérdidas máximas de hoy")
+        return False, why, Q
+    if Q["st"] < ST["min"]:
+        return False, f"la entrada quedó floja ({Q['k']}/6 comprobaciones)", Q
+    if pdir == -g["dir"]:
+        return False, "la predicción ahora va en contra", Q
+    k, r1 = size_line(g["entry"], g["sl"])
+    if k < 1:
+        return False, f"el stop quedó grande: 1 {CNOM} arriesga ${fmt(r1, 0)}, más que tu máximo ${fmt(RIESGO, 0)}", Q
+    return True, "", Q
 
 
 async def check_tf(cli, tf, deps, cal, warm):
@@ -550,16 +593,31 @@ async def check_tf(cli, tf, deps, cal, warm):
     INFO["precios"][TFN[tf]] = d[-1]["close"]
     n = len(d) - 1
     blk = news_block(cal) or danger() or stopped()
+    PD = ST.setdefault("pend", {})
+    wp = PD.get(str(tf))  # «preparado» que avisamos y sigue sin resolver
     g = S[-1] if S else None
     if g and g["i"] == n:
         key = f"e:{tf}:{g['time']}"
         if key not in ST["sent"]:
             ST["sent"].append(key)
-            if not warm and not blk:
-                pdir, _ = await asyncio.to_thread(predict_dir, d)
-                Q = await asyncio.to_thread(quality, d, g, tf, pdir)
-                if Q["st"] >= ST["min"] and pdir != -g["dir"] and size_line(g["entry"], g["sl"])[0] >= 1:
-                    await send(cli, entry_msg(tf, g, Q, off, d))
+            if not warm:
+                ok, why, Q = await verdict(d, g, tf, blk)
+                was = bool(wp and g.get("si") is not None and d[g["si"]]["time"] == wp["time"])
+                if ok:
+                    await send(cli, go_msg(tf, g, Q, off, d, await hold_txt(cli, tf)) if was else
+                               entry_msg(tf, g, Q, off, d) + "\n" + (await hold_txt(cli, tf)))
+                elif was:
+                    await send(cli, f"⚠️ <b>NO ENTRES</b> · {TFN[tf]}: el precio llegó a la entrada de la {'compra' if g['dir'] > 0 else 'venta'} preparada, "
+                                    f"pero ahora no la confirmo: {why}.")
+                if was:
+                    PD.pop(str(tf), None)
+    if wp and str(tf) in PD and not (P and P["time"] == wp["time"]):
+        # el «preparado» desapareció sin entrada: se canceló (cruzó la EMA 50 o pasaron 6 velas)
+        filled = any(d[x["si"]]["time"] == wp["time"] for x in S if x.get("si") is not None)
+        PD.pop(str(tf), None)
+        if not warm and not filled:
+            await send(cli, f"❌ <b>CANCELADO</b> · {TFN[tf]}: la {'compra' if wp['dir'] > 0 else 'venta'} preparada no llegó a su entrada "
+                            f"(o cruzó la EMA 50). <b>No entres.</b>")
     if P:
         key = f"p:{tf}:{P['time']}"
         if key not in ST["sent"]:
@@ -568,6 +626,8 @@ async def check_tf(cli, tf, deps, cal, warm):
                 pdir, _ = await asyncio.to_thread(predict_dir, d)
                 if pdir != -P["dir"]:
                     await send(cli, pend_msg(tf, P, off, d))
+                    PD[str(tf)] = {"time": P["time"], "dir": P["dir"]}
+    _save()
 
 
 # ------------------------------------------------------------------ /preciso
