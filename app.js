@@ -1269,6 +1269,13 @@ function tooBig(z, Q) {
 const DICON = { buy: "▲", sell: "▼", ready: "⏳", wait: "⏸", stop: "⛔" };
 function strip() {
   const D = decide();
+  if (weekend(Date.now() / 1000) && D.v !== "stop") {
+    D.v = "wait";
+    D.t = "MERCADO CERRADO";
+    D.why = "Fin de semana: GC y Lucid están cerrados. Abren el domingo a las 18:00 de Nueva York (23:00 en Londres).";
+    D.hint = "El gráfico sigue con el XAU/USDT de Binance, que se mueve poco el fin de semana. Puedes simular igual desde el panel de predicción.";
+    D.e = D.sl = D.tp = D.tp2 = D.Q = D.sz = null;
+  }
   window.DEC = D;
   const lv = [
     ["Entrada", D.e],
@@ -2374,16 +2381,20 @@ function nyParts(sec) {
   return { wd: g("weekday"), m: (+g("hour") % 24) * 60 + +g("minute") };
 }
 function danger(sec) {
-  if (!RC.hor) return null;
+  if (!RC.hor || weekend(sec)) return null;
   const { wd, m } = nyParts(sec);
   const W = [
     [595, 645, "apertura de Nueva York y datos de las 10:00: el precio da tirones en las dos direcciones"],
     [765, 815, "cierre de la sesión principal del oro (COMEX): poco volumen y movimientos falsos"],
   ];
-  if (wd === "Fri" && m >= 720)
-    return { why: "Viernes por la tarde: poco volumen y cierres antes del fin de semana. Mejor no abrir nada hasta el domingo.", left: null };
+  if (wd === "Fri" && m >= 720 && m < 1020)
+    return { why: "Viernes por la tarde: poco volumen y cierres antes del fin de semana. Mejor no abrir nada hasta el domingo.", left: 1020 - m };
   for (const [a, b, t] of W) if (m >= a && m < b) return { why: `Hora peligrosa: ${t}.`, left: b - m };
   return null;
+}
+function weekend(sec) {
+  const { wd, m } = nyParts(sec);
+  return (wd === "Fri" && m >= 1020) || wd === "Sat" || (wd === "Sun" && m < 1080);
 }
 const KN = { 10: "MGC", 100: "GC" };
 function sizeFor(e, sl) {
