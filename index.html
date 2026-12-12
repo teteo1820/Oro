@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css?v=21">
+<link rel="stylesheet" href="/app.css?v=23">
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0A0E17"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Oro"><link rel="apple-touch-icon" href="/icon-192.png">
 </head>
 <body data-tab="c">
@@ -66,9 +66,13 @@
     <div><label>Pérdida diaria máx. ($)</label><input id="rD" type="number" step="50" min="0"></div>
     <div><label>Drawdown máx. ($)</label><input id="rM" type="number" step="50" min="0"></div>
     <div><label>Tipo de drawdown</label><select id="rT"><option value="trail">Trailing (desde el máximo)</option><option value="static">Estático</option></select></div>
+    <div><label>Riesgo máx. por operación ($)</label><input id="rX" type="number" step="10" min="0"></div>
+    <div><label>Contrato que usas</label><select id="rK"><option value="10">MGC micro (10 $/punto)</option><option value="100">GC (100 $/punto)</option></select></div>
+    <div><label>Parar tras N pérdidas reales</label><input id="rL" type="number" step="1" min="0"></div>
+    <div><label class="ck"><input type="checkbox" id="rH"> Bloquear horas peligrosas</label></div>
     <div class="full"><label class="ck"><input type="checkbox" id="rS"> Contar operaciones simuladas</label></div>
    </div><div id="rv"></div>
-   <div class="mu" style="font-size:11px;margin-top:6px">Pon los límites exactos de tu cuenta. El día se cuenta desde las 18:00 de Nueva York (sesión del CME). Modelo simplificado: revisa siempre las reglas oficiales de tu cuenta.</div></div>
+   <div class="mu" style="font-size:11px;margin-top:6px">Pon los límites exactos de tu cuenta. El día se cuenta desde las 18:00 de Nueva York (sesión del CME). Anota aquí cada operación real que cierres: con las pérdidas máximas el panel pasa a «NO OPERES MÁS HOY». Horas peligrosas (hora de Nueva York): 9:55–10:45, 12:45–13:35 y viernes desde las 12:00. Modelo simplificado: revisa siempre las reglas oficiales de tu cuenta.</div></div>
  </aside>
 </main>
 
@@ -108,11 +112,11 @@
 <nav id="nav"><button data-k="i">📋<small>Informe</small></button><button data-k="c" class="on">📈<small>Gráfico</small></button><button data-k="s">🎯<small>Señal</small></button><button data-k="a">🧭<small>Análisis</small></button><button data-k="d">📒<small>Diario</small></button></nav>
 <button id="fab">🔮</button>
 <div id="pm"><div class="sh"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">🔮 Predicción</h2><button id="pc">✕</button></div><div id="pb"></div>
-<div style="display:flex;gap:8px;margin:12px 0 8px"><button class="tb bu" id="pbu">▲ COMPRAR</button><button class="tb se" id="pse">▼ VENDER</button></div>
+<div style="display:flex;gap:8px;margin:12px 0 8px"><button class="tb bu" id="pbu">▲ Simular compra</button><button class="tb se" id="pse">▼ Simular venta</button></div>
 <div class="mu" style="font-size:11px">Registra una operación simulada en tu Diario con SL y TP; para operar de verdad, hazlo en tu bróker. <a id="plk" target="_blank" rel="noopener" href="#">Mercado en vivo</a><br>Estimación estadística basada en indicadores, no una garantía. Alto riesgo de pérdida.</div></div></div>
 <div id="im"><div class="sh"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:0">📋 Informe GC1!</h2><span><button id="ir" title="Actualizar">🔄</button> <button id="ic">✕</button></span></div><div id="ib"></div></div></div>
 <div id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="/app.js?v=21"></script>
+<script src="/app.js?v=23"></script>
 </body>
 </html>

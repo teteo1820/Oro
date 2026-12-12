@@ -1495,3 +1495,11 @@ input:disabled {
 .tgm{font-size:11.5px;color:var(--mu);line-height:1.45}.tgm code,.tgok code{font-family:var(--mono);font-size:11px;background:var(--pn2);padding:1px 4px;border-radius:4px}
 .tgok{font-size:12.5px;border:1px solid rgba(16,185,129,.4);background:rgba(16,185,129,.07);border-radius:8px;padding:7px 10px}.tgok span{color:var(--mu);font-size:11.5px}
 #tgp{font-size:12.5px}
+
+.dvz{margin-top:8px;font-size:13px}
+.dvp{margin-top:6px;font-size:11.5px;line-height:1.4;color:var(--mu,#9aa3b2);border-left:2px solid var(--au,#d4af37);padding-left:8px}
+.rr{margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
+.rrt{font-size:12.5px;margin-bottom:6px}
+.rrb{display:flex;gap:6px;align-items:center}
+.rrb input{flex:1;min-width:0}
+.rrb button{padding:6px 10px;white-space:nowrap}

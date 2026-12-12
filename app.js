@@ -543,6 +543,7 @@ function render() {
   predictUI();
   // Backtest
   const B = BH ? BH.B : backtest(data, S);
+  if (B.n >= 20) window.BWR = B.wr;
   $("bt").innerHTML = btHTML(B, BH ? BH.lbl : "Datos del gráfico (" + (TFN[tf] || tf) + ")");
   const mx = Math.max(...B.cur, 1),
     mn = Math.min(...B.cur, 0),
@@ -553,7 +554,8 @@ function render() {
   // Alerta
   if (g && g.i === (ALR.close ? n - 1 : n) && g.time !== alerted && liveT && !BH) {
     alerted = g.time;
-    if (Q.st >= ALR.min) entryAlert(g, Q);
+    const DD = window.DEC;
+    if (Q.st >= ALR.min && DD && (DD.v === "buy" || DD.v === "sell")) entryAlert(g, Q);
   }
 }
 function pos() {
@@ -566,9 +568,9 @@ function pos() {
     m = +$("mu").value,
     n = Math.floor(risk / (g.risk * m));
   const RL = window.RULES,
-    lim = RL && isFinite(RL.leftDay) ? Math.max(0, RL.leftDay) : null;
+    lim = Math.min(+RC.x || Infinity, RL && isFinite(RL.leftDay) ? Math.max(0, RL.leftDay) : Infinity);
   $("ps").innerHTML =
-    `<div class="row"><span class="mu">Riesgo USD</span><b>${f(risk)}</b></div><div class="row"><span class="mu">Riesgo por contrato</span><b>${f(g.risk * m)}</b></div><div class="row"><span class="mu">Contratos máx.</span><b>${lim !== null ? Math.min(n, Math.floor(lim / (g.risk * m))) : n}</b></div>${lim !== null && g.risk * m > lim ? `<div class="pz" style="margin-top:8px">⚠️ Un contrato arriesga $${f(g.risk * m, 0)} y hoy te quedan $${f(lim, 0)} de pérdida diaria. Usa un contrato más pequeño (MGC) o no operes.</div>` : ""}`;
+    `<div class="row"><span class="mu">Riesgo USD</span><b>${f(risk)}</b></div><div class="row"><span class="mu">Riesgo por contrato</span><b>${f(g.risk * m)}</b></div><div class="row"><span class="mu">Contratos máx.</span><b>${isFinite(lim) ? Math.min(n, Math.floor(lim / (g.risk * m))) : n}</b></div>${isFinite(lim) && g.risk * m > lim ? `<div class="pz" style="margin-top:8px">⚠️ Un contrato arriesga $${f(g.risk * m, 0)} y tu máximo ahora es $${f(lim, 0)} (riesgo por operación o lo que queda del día). Usa un contrato más pequeño (MGC) o no operes.</div>` : ""}`;
 }
 
 /* ---------- Alertas ---------- */
@@ -1176,6 +1178,14 @@ function decide() {
     E = eff();
   if (RU && RU.stop) return { v: "stop", t: "NO OPERES MÁS HOY", why: RU.stop };
   if (NW && NW.block) return { v: "wait", t: "ESPERA", why: NW.msg };
+  const DG = danger(Date.now() / 1000);
+  if (DG)
+    return {
+      v: "wait",
+      t: "ESPERA",
+      why: DG.why + (DG.left ? ` Termina en ${DG.left} min.` : ""),
+      hint: "Puedes quitar este filtro en «Reglas de la cuenta», pero en estas horas es donde más fácil saltan los stops.",
+    };
   if (window.ASIAP)
     return {
       v: "wait",
@@ -1194,10 +1204,13 @@ function decide() {
     }
     if (P && P.dir === -ps.dir)
       return { v: "wait", t: "ESPERA", why: "Hay una señal esperando retroceso, pero la predicción va en contra." };
+    const zr = sizeFor(lv, lv - ps.dir * rk);
+    if (zr.n < 1) return tooBig(zr);
     return {
       v: "ready",
       dir: ps.dir,
-      t: ps.dir > 0 ? "PREPARADO PARA COMPRAR" : "PREPARADO PARA VENDER",
+      sz: zr,
+      t: ps.dir > 0 ? "POSIBLE COMPRA (esperando)" : "POSIBLE VENTA (esperando)",
       why: `Señal ${ps.dir > 0 ? "alcista" : "bajista"} confirmada. Espera que el precio vuelva a ${f(lv)} (EMA 20). Se cancela en ${ps.left} vela${ps.left === 1 ? "" : "s"} o si cruza la EMA 50.`,
       e: lv,
       sl: lv - ps.dir * rk,
@@ -1214,10 +1227,13 @@ function decide() {
         Q,
       };
     if (P && P.dir === -g.dir) return { v: "wait", t: "ESPERA", why: "La señal y la predicción se contradicen.", Q };
+    const zg = sizeFor(g.entry, g.sl);
+    if (zg.n < 1) return tooBig(zg, Q);
     return {
       v: g.dir > 0 ? "buy" : "sell",
       dir: g.dir,
-      t: g.dir > 0 ? "COMPRAR" : "VENDER",
+      sz: zg,
+      t: g.dir > 0 ? "SEÑAL DE COMPRA" : "SEÑAL DE VENTA",
       why: Q.ck
         .filter((x) => x[0])
         .map((x) => x[1])
@@ -1242,6 +1258,14 @@ function decide() {
         : "",
   };
 }
+function tooBig(z, Q) {
+  return {
+    v: "wait",
+    t: "ESPERA",
+    Q,
+    why: `Hay señal, pero el stop está a ${f(z.pts)} pts: con 1 ${z.nm} arriesgarías $${f(z.r1, 0)}, más que tu máximo de $${f(z.lim, 0)}. Esta entrada no encaja con tu cuenta.`,
+  };
+}
 const DICON = { buy: "▲", sell: "▼", ready: "⏳", wait: "⏸", stop: "⛔" };
 function strip() {
   const D = decide();
@@ -1255,6 +1279,8 @@ function strip() {
   $("dv").innerHTML =
     `<div class="dv v-${D.v}"><div class="dvt">${DICON[D.v]} ${D.t}${D.Q ? ` <span class="qs${D.Q.st}">${stars(D.Q.st)}</span>` : ""}</div><div class="dvw">${D.why}</div>
   ${lv.length ? `<div class="dvl">${lv.map(([a, b]) => `<div><span>${a}</span><b class="${a.startsWith("Stop") ? "dn" : a.startsWith("TP") ? "up" : ""}">${f(b)}</b></div>`).join("")}</div>` : ""}
+  ${D.sz ? `<div class="dvz">📏 Máximo <b>${D.sz.n} ${D.sz.nm}</b> · riesgo $${f(D.sz.n * D.sz.r1, 0)} (1 ${D.sz.nm} = $${f(D.sz.r1, 0)})</div>` : ""}
+  ${D.sz ? `<div class="dvp">🎲 <b>No es una orden ni algo seguro.</b> En las pruebas gana ~${f(window.BWR || 40, 0)}% de las veces; rachas de 3–5 pérdidas son normales. Opera solo si tú también lo ves.</div>` : ""}
   ${D.hint ? `<div class="dvh">${D.hint}</div>` : ""}
   ${D.e != null ? `<button id="dsim" class="dsim">${D.v === "ready" ? "⏳ Simular orden pendiente" : "▶ Simular esta entrada"}</button>` : ""}
   <div class="dvx">${window.NEWS && window.NEWS.next ? `📅 ${window.NEWS.next}` : ""}${window.RULES && window.RULES.line ? `<span>${window.RULES.line}</span>` : ""}</div></div>`;
@@ -2294,7 +2320,7 @@ async function sysNotify(title, body) {
   } catch (e) {}
 }
 function entryAlert(g, Q) {
-  const side = g.dir > 0 ? "▲ COMPRA" : "▼ VENTA",
+  const side = g.dir > 0 ? "▲ Señal de compra" : "▼ Señal de venta",
     mk = typeof mname === "function" ? mname(mkey()) : "",
     tfl = TFN[tf] || tf;
   const why = Q.ck
@@ -2311,7 +2337,7 @@ function entryAlert(g, Q) {
 }
 /* ---------- Reglas de la cuenta: pérdida diaria y drawdown máximo ---------- */
 var RC = Object.assign(
-  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true },
+  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, lmax: 2, hor: true, rl: null },
   (() => {
     try {
       return JSON.parse(localStorage.getItem("rc") || "{}");
@@ -2330,6 +2356,44 @@ const dayKey = (s) =>
     timeZone: "America/New_York",
   }); /* día de trading: 18:00 NY → 18:00 NY */
 let RCW = {};
+/* ---------- Operaciones reales del día, horas peligrosas y tamaño de posición ---------- */
+function rlGet() {
+  const k = dayKey(Date.now() / 1000);
+  if (!RC.rl || RC.rl.d !== k) RC.rl = { d: k, l: 0, w: 0, p: 0 };
+  return RC.rl;
+}
+function nyParts(sec) {
+  const p = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(sec * 1000));
+  const g = (t) => (p.find((x) => x.type === t) || {}).value;
+  return { wd: g("weekday"), m: (+g("hour") % 24) * 60 + +g("minute") };
+}
+function danger(sec) {
+  if (!RC.hor) return null;
+  const { wd, m } = nyParts(sec);
+  const W = [
+    [595, 645, "apertura de Nueva York y datos de las 10:00: el precio da tirones en las dos direcciones"],
+    [765, 815, "cierre de la sesión principal del oro (COMEX): poco volumen y movimientos falsos"],
+  ];
+  if (wd === "Fri" && m >= 720)
+    return { why: "Viernes por la tarde: poco volumen y cierres antes del fin de semana. Mejor no abrir nada hasta el domingo.", left: null };
+  for (const [a, b, t] of W) if (m >= a && m < b) return { why: `Hora peligrosa: ${t}.`, left: b - m };
+  return null;
+}
+const KN = { 10: "MGC", 100: "GC" };
+function sizeFor(e, sl) {
+  const R = window.RULES,
+    k = +RC.k || 10,
+    r1 = Math.abs(e - sl) * k,
+    lim = Math.min(+RC.x || 250, R && isFinite(R.leftDay) ? Math.max(0, R.leftDay) : Infinity),
+    n = r1 > 0 ? Math.floor(lim / r1) : 0;
+  return { n, r1, lim, nm: KN[k] || "contrato", pts: Math.abs(e - sl) };
+}
 function rcCalc() {
   const now = Date.now() / 1000,
     today = dayKey(now),
@@ -2349,7 +2413,8 @@ function rcCalc() {
       const dl = mkDelta(o.mk, cur);
       if (dl !== null) unr += (last + dl - o.e) * o.d * (o.m || +$("mu").value);
     });
-  const day = tr.filter((t) => t.ts1 && dayKey(t.ts1) === today).reduce((a, t) => a + t.p, 0) + unr,
+  const RLd = rlGet();
+  const day = tr.filter((t) => t.ts1 && dayKey(t.ts1) === today).reduce((a, t) => a + t.p, 0) + unr + RLd.p,
     eq = bal + unr;
   const floor = RC.t === "trail" ? peak - RC.m : RC.b - RC.m,
     leftDD = eq - floor,
@@ -2357,7 +2422,9 @@ function rcCalc() {
   const uDay = RC.d > 0 ? Math.min(1, Math.max(0, -day / RC.d)) : 0,
     uDD = RC.m > 0 ? Math.min(1, Math.max(0, 1 - leftDD / RC.m)) : 0;
   const stop =
-    leftDay <= 0
+    RC.lmax > 0 && RLd.l >= RC.lmax
+      ? `Llevas ${RLd.l} pérdidas reales hoy. Para aquí: el día de trading se reinicia a las 18:00 de Nueva York.`
+      : leftDay <= 0
       ? "Alcanzaste tu límite de pérdida diaria. Vuelve mañana (18:00 Nueva York)."
       : leftDD <= 0
         ? "Alcanzaste el drawdown máximo de la cuenta."
@@ -2370,7 +2437,9 @@ function rcUI() {
       `<div class="rb"><div class="rbt"><span>${lbl}</span><b class="${u >= 0.8 ? "dn" : ""}">quedan $${f(Math.max(0, left), 0)}</b></div><div class="rbb"><i style="width:${(u * 100).toFixed(0)}%" class="${u >= 0.8 ? "hi" : u >= 0.5 ? "md" : ""}"></i></div></div>`;
   $("rv").innerHTML =
     `<div class="row"><span class="mu">Saldo${R.unr ? " (con abiertas)" : ""}</span><b>$${f(R.eq, 0)}</b></div><div class="row"><span class="mu">Resultado de hoy</span><b class="${R.day >= 0 ? "up" : "dn"}">${R.day >= 0 ? "+" : ""}$${f(R.day, 0)}</b></div>
+  <div class="rr"><div class="rrt">Operaciones <b>reales</b> de hoy (Lucid): <b class="dn">${rlGet().l} ✗</b> · <b class="up">${rlGet().w} ✓</b>${rlGet().p ? ` · <b class="${rlGet().p >= 0 ? "up" : "dn"}">${rlGet().p >= 0 ? "+" : "−"}$${f(Math.abs(rlGet().p), 0)}</b>` : ""}</div><div class="rrb"><input id="rA" type="number" min="0" step="10" placeholder="$ (opcional)"><button id="rLo" class="se">✗ Perdí</button><button id="rWi" class="bu">✓ Gané</button><button id="rUn" title="Deshacer / reiniciar el día">↺</button></div></div>
   ${bar(R.uDay, "Pérdida diaria", R.leftDay)}${bar(R.uDD, "Drawdown máximo", R.leftDD)}${R.stop ? `<div class="pz rstop">⛔ <b>${R.stop}</b></div>` : ""}`;
+  rrWire();
   window.RULES = {
     stop: R.stop,
     leftDay: R.leftDay,
@@ -2397,14 +2466,46 @@ function rcUI() {
     }
   }
 }
+function rrWire() {
+  const amt = () => Math.abs(+$("rA").value || 0);
+  $("rLo").onclick = () => {
+    const r = rlGet();
+    r.l++;
+    r.p -= amt();
+    rcSave();
+    rcUI();
+    render();
+    toast(r.l >= RC.lmax && RC.lmax > 0 ? "⛔ Pérdidas máximas del día: para y descansa" : "Anotada la pérdida. Respira antes de la siguiente.", 5000);
+  };
+  $("rWi").onclick = () => {
+    const r = rlGet();
+    r.w++;
+    r.p += amt();
+    rcSave();
+    rcUI();
+    render();
+  };
+  $("rUn").onclick = () => {
+    RC.rl = null;
+    rlGet();
+    rcSave();
+    rcUI();
+    render();
+    toast("Contador del día reiniciado");
+  };
+}
 function rcIn() {
   $("rB").value = RC.b;
   $("rD").value = RC.d;
   $("rM").value = RC.m;
   $("rT").value = RC.t;
   $("rS").checked = RC.sim;
+  $("rX").value = RC.x;
+  $("rK").value = RC.k;
+  $("rL").value = RC.lmax;
+  $("rH").checked = RC.hor;
 }
-["rB", "rD", "rM", "rT", "rS"].forEach(
+["rB", "rD", "rM", "rT", "rS", "rX", "rK", "rL", "rH"].forEach(
   (i) =>
     ($(i).onchange = () => {
       RC.b = Math.max(0, +$("rB").value || 0);
@@ -2412,6 +2513,10 @@ function rcIn() {
       RC.m = Math.max(0, +$("rM").value || 0);
       RC.t = $("rT").value;
       RC.sim = $("rS").checked;
+      RC.x = Math.max(0, +$("rX").value || 0);
+      RC.k = +$("rK").value || 10;
+      RC.lmax = Math.max(0, Math.floor(+$("rL").value || 0));
+      RC.hor = $("rH").checked;
       rcSave();
       rcUI();
       render();
