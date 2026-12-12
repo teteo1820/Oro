@@ -319,15 +319,35 @@ def real():
 
 
 def danger(t=None):
+    if weekend(t):
+        return None
     n = ny_now(t)
     m = n.hour * 60 + n.minute
-    if n.weekday() == 4 and m >= 720:
+    if n.weekday() == 4 and 720 <= m < 1020:
         return "viernes por la tarde (poco volumen)"
     if 595 <= m < 645:
         return "apertura de Nueva York y datos de las 10:00"
     if 765 <= m < 815:
         return "cierre de COMEX (movimientos falsos)"
     return None
+
+
+def weekend(t=None):
+    """Del viernes 17:00 al domingo 18:00 de Nueva York el GC (y Lucid) está cerrado;
+    el XAU/USDT de Binance sigue moviéndose, así que lo usamos para estudiar y simular."""
+    n = ny_now(t)
+    wd, m = n.weekday(), n.hour * 60 + n.minute
+    return (wd == 4 and m >= 1020) or wd == 5 or (wd == 6 and m < 1080)
+
+
+STUDY = ("🛑 <b>Fin de semana: GC y Lucid están cerrados</b> (abren el domingo 18:00 de Nueva York). "
+         "Esto es solo el XAU/USDT de Binance, no es una entrada real.\n")
+
+
+def study(txt):
+    if not weekend():
+        return txt
+    return STUDY + txt
 
 
 def stopped():
@@ -378,7 +398,7 @@ async def send(cli, text, force=False):
     return True
 
 
-AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
          "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
 
 
@@ -435,6 +455,9 @@ async def handle(cli, msg, deps):
                 await send(cli, f"{TFN[tf]}: no pude calcular ({e})", True)
     elif cmd == "/estado":
         await send(cli, await estado_txt(cli, deps), True)
+    elif cmd == "/semana":
+        await send(cli, "🔍 Revisando la semana…", True)
+        await send(cli, await semana_txt(cli), True)
     elif cmd == "/resumen":
         await send(cli, await resumen_txt(deps), True)
     else:
@@ -592,6 +615,10 @@ async def check_tf(cli, tf, deps, cal, warm):
     S, P = await asyncio.to_thread(signals, d, tf)
     INFO["precios"][TFN[tf]] = d[-1]["close"]
     n = len(d) - 1
+    wk = weekend()
+    if wk:  # GC y Lucid cerrados: sin avisos de entrada hasta el domingo 18:00 de Nueva York
+        ST.setdefault("pend", {}).pop(str(tf), None)
+        return
     blk = news_block(cal) or danger() or stopped()
     PD = ST.setdefault("pend", {})
     wp = PD.get(str(tf))  # «preparado» que avisamos y sigue sin resolver
@@ -604,11 +631,11 @@ async def check_tf(cli, tf, deps, cal, warm):
                 ok, why, Q = await verdict(d, g, tf, blk)
                 was = bool(wp and g.get("si") is not None and d[g["si"]]["time"] == wp["time"])
                 if ok:
-                    await send(cli, go_msg(tf, g, Q, off, d, await hold_txt(cli, tf)) if was else
-                               entry_msg(tf, g, Q, off, d) + "\n" + (await hold_txt(cli, tf)))
+                    ht = await hold_txt(cli, tf)
+                    await send(cli, study(go_msg(tf, g, Q, off, d, ht) if was else entry_msg(tf, g, Q, off, d) + ("\n" + ht if ht else "")))
                 elif was:
-                    await send(cli, f"⚠️ <b>NO ENTRES</b> · {TFN[tf]}: el precio llegó a la entrada de la {'compra' if g['dir'] > 0 else 'venta'} preparada, "
-                                    f"pero ahora no la confirmo: {why}.")
+                    await send(cli, study(f"⚠️ <b>NO ENTRES</b> · {TFN[tf]}: el precio llegó a la entrada de la {'compra' if g['dir'] > 0 else 'venta'} preparada, "
+                                    f"pero ahora no la confirmo: {why}."))
                 if was:
                     PD.pop(str(tf), None)
     if wp and str(tf) in PD and not (P and P["time"] == wp["time"]):
@@ -616,8 +643,8 @@ async def check_tf(cli, tf, deps, cal, warm):
         filled = any(d[x["si"]]["time"] == wp["time"] for x in S if x.get("si") is not None)
         PD.pop(str(tf), None)
         if not warm and not filled:
-            await send(cli, f"❌ <b>CANCELADO</b> · {TFN[tf]}: la {'compra' if wp['dir'] > 0 else 'venta'} preparada no llegó a su entrada "
-                            f"(o cruzó la EMA 50). <b>No entres.</b>")
+            await send(cli, study(f"❌ <b>CANCELADO</b> · {TFN[tf]}: la {'compra' if wp['dir'] > 0 else 'venta'} preparada no llegó a su entrada "
+                            f"(o cruzó la EMA 50). <b>No entres.</b>"))
     if P:
         key = f"p:{tf}:{P['time']}"
         if key not in ST["sent"]:
@@ -625,7 +652,7 @@ async def check_tf(cli, tf, deps, cal, warm):
             if not warm and not blk:
                 pdir, _ = await asyncio.to_thread(predict_dir, d)
                 if pdir != -P["dir"]:
-                    await send(cli, pend_msg(tf, P, off, d))
+                    await send(cli, study(pend_msg(tf, P, off, d)))
                     PD[str(tf)] = {"time": P["time"], "dir": P["dir"]}
     _save()
 
@@ -723,9 +750,9 @@ async def preciso_txt(cli, deps, tf):
     cal = await get_cal(deps)
     blk = news_block(cal)
     why = (f"noticia: {blk['titulo']}" if blk else None) or (f"hora peligrosa: {danger()}" if danger() else None) or \
-          (f"llevas {real()['l']} pérdidas reales hoy" if stopped() else None)
+          (f"llevas {real()['l']} pérdidas reales hoy" if stopped() and not weekend() else None)
     g = S[-1] if S else None
-    out = [head]
+    out = [head] + ([STUDY.strip()] if weekend() else [])
     # 1) ¿Hay una señal en curso (abierta, sin tocar SL ni TP)?
     if g and 2 < n - g["i"] <= 40:
         r, b = outcome(d, g)
@@ -821,8 +848,46 @@ async def estado_txt(cli, deps):
             f"\nAvisos: {'🔕 en pausa' if pausa else '🔔 activos'} · mínimo {'★★★' if ST['min'] == 3 else '★★'}")
 
 
+async def semana_txt(cli):
+    """Cómo salieron las señales de los últimos 7 días (TP1 antes que SL), por temporalidad."""
+    since = time.time() - 7 * 86400
+    L = ["<b>📊 Las señales de los últimos 7 días</b> (XAU/USDT, con las reglas de cada perfil)"]
+    tot_w = tot_l = 0
+    for tf in sorted(set(ST["tfs"]) | {5, 15}):
+        try:
+            d = await klines(cli, tf, 1500)
+        except Exception as e:
+            L.append(f"{TFN[tf]}: sin datos ({e})"); continue
+        S, _ = await asyncio.to_thread(signals, d, tf)
+        S = [g for g in S if g["time"] >= since]
+        w = l = o = 0
+        rs = []
+        for g in S:
+            r, b = outcome(d, g)
+            if r == "tp": w += 1; rs.append("✅")
+            elif r == "sl": l += 1; rs.append("❌")
+            else: o += 1; rs.append("⏳")
+        tot_w += w; tot_l += l
+        if not S:
+            L.append(f"<b>{TFN[tf]}</b>: ninguna señal."); continue
+        R = w * RR - l
+        L.append(f"<b>{TFN[tf]}</b>: {len(S)} señal{'es' if len(S) != 1 else ''} · {w} ganada{'s' if w != 1 else ''} · {l} perdida{'s' if l != 1 else ''}" + (f" · {o} abiertas" if o else "")
+                 + f" · resultado {R:+.0f}R\n{''.join(rs[-20:])}")
+    L.append("<i>R = lo que arriesgas en una operación. Ganar 1 = +2R, perder 1 = −1R.</i>")
+    if tot_w + tot_l:
+        L.append(f"Acierto total: {tot_w / (tot_w + tot_l) * 100:.0f}% ({tot_w} de {tot_w + tot_l}).")
+    L.append("💡 Manda esta captura a Claude en el chat para revisar la estrategia.")
+    return "\n".join(L)
+
+
 async def check_summary(cli, deps, warm):
     now = datetime.now(timezone.utc)
+    if now.weekday() == 5 and now.hour == 10 and now.minute < 10:
+        key = f"w:{now.date()}"
+        if key not in ST["sent"]:
+            ST["sent"].append(key)
+            if not warm:
+                await send(cli, await semana_txt(cli))
     if now.weekday() >= 5:
         return
     for slot, (hh, mm) in {"lon": (7, 0), "ny": (13, 30)}.items():
@@ -842,6 +907,8 @@ async def updates_loop(deps):
         while True:
             try:
                 res = await tg(cli, "getUpdates", offset=ST["offset"], timeout=25, allowed_updates=["message"])
+                if (INFO["error"] or "").startswith("Telegram"):
+                    INFO["error"] = None  # volvió a funcionar: no dejamos un error viejo a la vista
                 for u in res:
                     ST["offset"] = u["update_id"] + 1
                     if "message" in u:
@@ -851,7 +918,7 @@ async def updates_loop(deps):
                             INFO["error"] = f"comando: {e}"
                 _save()
             except Exception as e:
-                INFO["error"] = f"Telegram: {e}"
+                INFO["error"] = f"Telegram: {type(e).__name__} {e}".strip()
                 await asyncio.sleep(30)  # espera antes de reintentar (token mal puesto, red, etc.)
 
 
@@ -865,13 +932,17 @@ async def market_loop(deps):
             try:
                 cal = await get_cal(deps)
                 await check_news(cli, cal, warm)
+                errs = 0
                 for tf in list(ST["tfs"]):
                     try:
                         await check_tf(cli, tf, deps, cal, warm)
                     except Exception as e:
-                        INFO["error"] = f"{TFN.get(tf, tf)}: {e}"
+                        errs += 1
+                        INFO["error"] = f"{TFN.get(tf, tf)}: {type(e).__name__} {e}".strip()
                 await check_summary(cli, deps, warm)
                 INFO["ultima"] = int(time.time())
+                if (INFO["error"] or "").startswith(("mercado", "1m", "5m", "15m", "1h", "4h")) and not errs:
+                    INFO["error"] = None
                 _save()
             except Exception as e:
                 INFO["error"] = f"mercado: {e}"
