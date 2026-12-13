@@ -166,7 +166,9 @@ const PROFILES = {
     noAsia: true,
     htf: false,
     adx: false,
-    res: "−0,02 R por operación en jul–dic 2026 (257 operaciones, acierta 35%): <b>ahora sin ventaja</b>. Antes daba +0,22 R",
+    vol: true,
+    mr: true,
+    res: "con el <b>filtro de volatilidad</b> y los <b>🔄 rebotes</b>: +0,15 R por operación en mar–dic 2026 (336 operaciones; primera parte +0,11 · última +0,21). Tendencia +0,11 R · rebotes +0,27 R con 56% de aciertos",
   },
   60: {
     entry: "brk",
@@ -180,14 +182,14 @@ const PROFILES = {
 /* resultados medidos en plata (XAG/USDT real, jul–dic 2026, mismas reglas, costo 0,005 $/onza) */
 const RES_PLATA = {
   5: "−0,03 R por operación (primera mitad −0,11 · segunda +0,04) · 472 operaciones: sin ventaja",
-  15: "+0,22 R por operación (primera mitad +0,11 · segunda +0,32) · 238 operaciones",
+  15: "con el <b>filtro de volatilidad</b>: +0,25 R por operación en jul–dic 2026 (140 operaciones; primera parte +0,05 · última +0,53)",
   60: null,
 };
 const costNow = () => (MKT === "plata" ? (STR.costS ?? 0.005) : +STR.cost || 0);
 /* configuración efectiva: el perfil recomendado de la temporalidad, o la personalizada */
 function eff() {
   if (STR.prof === "auto") {
-    const p = PROFILES[tf] && MKT === "plata" ? { ...PROFILES[tf], res: RES_PLATA[tf] } : PROFILES[tf];
+    const p = PROFILES[tf] && MKT === "plata" ? { ...PROFILES[tf], res: RES_PLATA[tf], mr: false } : PROFILES[tf];
     return p
       ? { ...p, auto: true }
       : { entry: "brk", stop: "atr", noAsia: tf <= 60, htf: false, adx: false, auto: true, res: null };
@@ -215,6 +217,19 @@ const UPKS = { 1: 5, 5: 3, 15: 4, 60: 4, 240: 6, 1440: 5 };
 /* ---------- Calidad de la entrada: 6 comprobaciones → estrellas ---------- */
 function quality(g) {
   if (!g) return null;
+  if (g.kind === "mr") {
+    const P = window.P,
+      ck = [
+        [true, "🔄 Rebote: fuera de la banda de Bollinger"],
+        [true, "RSI(2) extremo"],
+        [true, "Mercado lateral (ADX ≤ 20)"],
+        [true, "Volatilidad alta (filtro medido)"],
+        [true, "Sesión de Londres o Nueva York"],
+        [!!P && P.dir === g.dir, "La predicción va a favor"],
+      ],
+      k = ck.filter((x) => x[0]).length;
+    return { ck, k, st: k >= 6 ? 3 : 2, lab: k >= 6 ? "Excelente" : "Buena" };
+  }
   const d = data,
     i = g.i,
     A = atr(d)[i],
@@ -236,6 +251,19 @@ function quality(g) {
   return { ck, k, st, lab: st === 3 ? "Excelente" : st === 2 ? "Buena" : "Débil" };
 }
 const stars = (n) => "★".repeat(n) + "☆".repeat(3 - n);
+/* posición del ATR actual entre el de las ~900 velas anteriores (0 = el más bajo, 1 = el más alto).
+   Medido en oro y plata 15m: las señales con volatilidad por debajo de la mitad (VP < 0,5) perdían dinero. */
+function volPct(A, W = 900) {
+  return A.map((v, i) => {
+    let lo = 0,
+      n = 0;
+    for (let j = Math.max(0, i - W); j <= i; j++) {
+      n++;
+      if (A[j] < v) lo++;
+    }
+    return lo / n;
+  });
+}
 /* ---------- Señales por confluencia (5 factores) ---------- */
 function signals(d, min) {
   const E = eff(),
@@ -253,6 +281,7 @@ function signals(d, min) {
   if (d === data) window.PENDSET = null;
   const X = E.adx ? ADX(d) : null,
     T = E.htf && UPKS[tf] ? HTF(d, tf * 60, UPKS[tf]) : null,
+    VP = E.vol ? volPct(A) : null,
     RR = +STR.rr || 2;
   for (let i = 210; i < L; i++) {
     if (i - last < 6) continue;
@@ -275,6 +304,7 @@ function signals(d, min) {
     if (E.noAsia && tf <= 60 && (h < 7 || h >= 20)) continue; // filtro: sesión de Asia
     if (X && X[i] < 20) continue; // filtro: mercado lateral (ADX < 20)
     if (T && T[i] !== dir) continue; // filtro: a favor de la temporalidad mayor
+    if (VP && VP[i] < 0.5) continue; // filtro: volatilidad baja (medido: ahí la estrategia pierde)
     /* entrada: en la ruptura (cierre de la vela) o esperando un retroceso a la EMA 20 (máx. 6 velas) */
     let j = i,
       e = c[i],
@@ -325,6 +355,31 @@ function signals(d, min) {
       fill,
     });
   }
+  /* 🔄 Rebote (reversión a la media): fuera de la banda de Bollinger (2σ) con RSI(2) extremo, en mercado lateral
+     (ADX ≤ 20), Londres/Nueva York y volatilidad alta. Objetivo: la media de 20; stop 1,5 × ATR; máximo 12 velas. */
+  if (E.mr) {
+    const R2 = rsi(c, 2),
+      X2 = X || ADX(d);
+    let lm = -99;
+    for (let i = 30; i < L; i++) {
+      if (i - lm < 3 || X2[i] > 20) continue;
+      const h = new Date(d[i].time * 1000).getUTCHours();
+      if (h < 7 || h >= 20) continue;
+      if (VP && VP[i] < 0.5) continue;
+      const m = B[i];
+      let v = 0;
+      for (let j = i - 19; j <= i; j++) v += (c[j] - m) ** 2;
+      const sd = Math.sqrt(v / 20),
+        dir = c[i] < m - 2 * sd && R2[i] < 5 ? 1 : c[i] > m + 2 * sd && R2[i] > 95 ? -1 : 0;
+      if (!dir) continue;
+      const e = c[i],
+        rk = 1.5 * A[i],
+        tp = dir > 0 ? Math.max(m, e + 0.3 * A[i]) : Math.min(m, e - 0.3 * A[i]);
+      lm = i;
+      out.push({ i, si: i, time: d[i].time, dir, entry: e, sl: e - dir * rk, tp1: tp, tp2: tp, risk: rk, score: 5, h, fill: false, kind: "mr", hold: 12 });
+    }
+    out.sort((a, b) => a.i - b.i);
+  }
   return out;
 }
 
@@ -334,26 +389,31 @@ function backtest(d, sg) {
   const RR = +STR.rr || 2,
     tr = [];
   sg.forEach((g) => {
-    const sl = g.entry - g.dir * g.risk,
-      tp = g.entry + g.dir * RR * g.risk,
-      b1 = g.entry + g.dir * g.risk;
+    const mr = g.kind === "mr",
+      sl = g.entry - g.dir * g.risk,
+      tp = mr ? g.tp1 : g.entry + g.dir * RR * g.risk,
+      b1 = g.entry + g.dir * g.risk,
+      part = STR.part && !mr,
+      lim = mr ? g.i + 1 + g.hold : g.i + 300;
     let res = g.fill && (g.dir > 0 ? d[g.i].low <= sl : d[g.i].high >= sl) ? -1 : null,
       be = false;
-    for (let j = g.i + 1; res === null && j < Math.min(d.length, g.i + 300); j++) {
+    for (let j = g.i + 1; res === null && j < Math.min(d.length, lim); j++) {
       const x = d[j],
         stop = be ? g.entry : sl,
         hs = g.dir > 0 ? x.low <= stop : x.high >= stop,
         ht = g.dir > 0 ? x.high >= tp : x.low <= tp;
       if (hs) {
-        res = STR.part && be ? 0.5 : -1;
+        res = part && be ? 0.5 : -1;
         break;
       }
       if (ht) {
-        res = STR.part ? 0.5 + 0.5 * RR : RR;
+        res = mr ? Math.abs(tp - g.entry) / g.risk : part ? 0.5 + 0.5 * RR : RR;
         break;
       }
-      if (STR.part && !be && (g.dir > 0 ? x.high >= b1 : x.low <= b1)) be = true;
+      if (part && !be && (g.dir > 0 ? x.high >= b1 : x.low <= b1)) be = true;
     }
+    /* rebote sin resultado en 12 velas: se cierra al precio de ese momento */
+    if (res === null && mr && lim < d.length) res = ((d[lim - 1].close - g.entry) * g.dir) / g.risk;
     if (res !== null)
       tr.push({
         r: res - costNow() / g.risk,
@@ -1246,14 +1306,15 @@ function decide() {
         why: `Hay ${g.dir > 0 ? "compra" : "venta"}, pero la entrada es débil (${Q ? Q.k : 0}/6 comprobaciones).`,
         Q,
       };
-    if (P && P.dir === -g.dir) return { v: "wait", t: "ESPERA", why: "La señal y la predicción se contradicen.", Q };
+    if (P && P.dir === -g.dir && g.kind !== "mr") return { v: "wait", t: "ESPERA", why: "La señal y la predicción se contradicen.", Q };
     const zg = sizeFor(g.entry, g.sl);
     if (zg.n < 1) return tooBig(zg, Q);
     return {
       v: g.dir > 0 ? "buy" : "sell",
       dir: g.dir,
       sz: zg,
-      t: g.dir > 0 ? "SEÑAL DE COMPRA" : "SEÑAL DE VENTA",
+      t: g.kind === "mr" ? (g.dir > 0 ? "🔄 REBOTE: COMPRA" : "🔄 REBOTE: VENTA") : g.dir > 0 ? "SEÑAL DE COMPRA" : "SEÑAL DE VENTA",
+      hint: g.kind === "mr" ? `Rebote hacia la media: objetivo único TP1. Si en ${g.hold} velas (${(g.hold * tf) / 60} h) no llega, cierra al precio que haya.` : undefined,
       why: Q.ck
         .filter((x) => x[0])
         .map((x) => x[1])

@@ -40,13 +40,29 @@ RR = 2.0
 # Perfiles recomendados (iguales a la app)
 PROFILES = {
     5: dict(entry="brk", stop="str", noAsia=True, htf=True, adx=True, nombre="ruptura, stop por estructura, todos los filtros"),
-    15: dict(entry="ret", stop="atr", noAsia=True, htf=False, adx=False, nombre="retroceso a la EMA 20, stop 1.5×ATR, sin Asia"),
+    15: dict(entry="ret", stop="atr", noAsia=True, htf=False, adx=False, vol=True, mr=True,
+             nombre="retroceso a la EMA 20, stop 1.5×ATR, sin Asia, filtro de volatilidad + rebotes"),
     60: dict(entry="brk", stop="str", noAsia=True, htf=False, adx=False, nombre="ruptura, stop por estructura, sin Asia"),
 }
 
 
 def eff(tf):
-    return PROFILES.get(tf, dict(entry="brk", stop="atr", noAsia=tf <= 60, htf=False, adx=False, nombre="ruptura, stop 1.5×ATR"))
+    p = PROFILES.get(tf, dict(entry="brk", stop="atr", noAsia=tf <= 60, htf=False, adx=False, nombre="ruptura, stop 1.5×ATR"))
+    if p.get("mr") and CUR.get() != "oro":  # los rebotes solo funcionaron en oro
+        p = {**p, "mr": False, "nombre": "retroceso a la EMA 20, stop 1.5×ATR, sin Asia, filtro de volatilidad"}
+    return p
+
+
+def vol_pct(A, W=900):
+    """Posición del ATR actual entre el de las ~900 velas anteriores (0 = más bajo, 1 = más alto). Igual que app.js."""
+    import bisect
+    out, win = [], []
+    for i, v in enumerate(A):
+        bisect.insort(win, v)
+        if i - W - 1 >= 0:
+            win.pop(bisect.bisect_left(win, A[i - W - 1]))
+        out.append(bisect.bisect_left(win, v) / len(win))
+    return out
 
 
 # ------------------------------------------------------------------ indicadores (idénticos a app.js)
@@ -148,6 +164,7 @@ def signals(d, tf):
     R, A, H, B = rsi(c), atr(d), macd_h(c), bb_mid(c)
     X = adx(d) if E["adx"] else None
     T = htf(d, tf * 60, UPKS[tf]) if E["htf"] and tf in UPKS else None
+    VP = vol_pct(A) if E.get("vol") else None
     L, out, last, pend = len(d), [], -99, None
     for i in range(210, L):
         if i - last < 6:
@@ -173,6 +190,8 @@ def signals(d, tf):
         if X and X[i] < 20:
             continue
         if T and T[i] != dr:
+            continue
+        if VP and VP[i] < 0.5:  # volatilidad baja: medido, ahí la estrategia pierde
             continue
         j, e, fill = i, c[i], False
         if E["entry"] == "ret":
@@ -200,6 +219,29 @@ def signals(d, tf):
         last = j
         out.append(dict(i=j, si=i, time=d[j]["time"], dir=dr, entry=e, sl=e - dr * rk, tp1=e + dr * RR * rk,
                         tp2=e + dr * (RR + 1) * rk, risk=rk, score=max(b, s), h=h, fill=fill))
+    if E.get("mr"):  # 🔄 rebote a la media (igual que app.js)
+        R2 = rsi(c, 2)
+        X2 = X or adx(d)
+        lm = -99
+        for i in range(30, L):
+            if i - lm < 3 or X2[i] > 20:
+                continue
+            h = utc_hour(d[i]["time"])
+            if h < 7 or h >= 20:
+                continue
+            if VP and VP[i] < 0.5:
+                continue
+            m = B[i]
+            sd = math.sqrt(sum((c[j] - m) ** 2 for j in range(i - 19, i + 1)) / 20)
+            dr = 1 if (c[i] < m - 2 * sd and R2[i] < 5) else -1 if (c[i] > m + 2 * sd and R2[i] > 95) else 0
+            if not dr:
+                continue
+            e, rk = c[i], 1.5 * A[i]
+            tp = max(m, e + 0.3 * A[i]) if dr > 0 else min(m, e - 0.3 * A[i])
+            lm = i
+            out.append(dict(i=i, si=i, time=d[i]["time"], dir=dr, entry=e, sl=e - dr * rk, tp1=tp, tp2=tp, risk=rk,
+                            score=5, h=h, fill=False, kind="mr", hold=12))
+        out.sort(key=lambda g: g["i"])
     return out, pend
 
 
@@ -261,6 +303,11 @@ def predict_dir(d):
 
 
 def quality(d, g, tf, pdir):
+    if g.get("kind") == "mr":
+        ck = [(True, "🔄 Rebote: fuera de la banda de Bollinger"), (True, "RSI(2) extremo"), (True, "Mercado lateral (ADX ≤ 20)"),
+              (True, "Volatilidad alta (filtro medido)"), (True, "Sesión de Londres o Nueva York"), (pdir == g["dir"], "La predicción va a favor")]
+        k = sum(1 for x in ck if x[0])
+        return dict(ck=ck, k=k, st=3 if k >= 6 else 2, lab="Excelente" if k >= 6 else "Buena")
     i = g["i"]
     A = atr(d)[i]
     T = htf(d, tf * 60, UPKS[tf]) if tf in UPKS else None
@@ -429,7 +476,8 @@ def follow_kb(tf, g):
     """Botones bajo una entrada confirmada. Guarda los datos de la señal para poder seguirla."""
     k = f"{tf}:{g['time']}{mtag()}"
     sig = ST.setdefault("sig", {})
-    sig[k] = {"tf": tf, "dir": g["dir"], "entry": g["entry"], "sl": g["sl"], "tp1": g["tp1"], "t": g["time"], "mk": CUR.get()}
+    sig[k] = {"tf": tf, "dir": g["dir"], "entry": g["entry"], "sl": g["sl"], "tp1": g["tp1"], "t": g["time"], "mk": CUR.get(),
+              "mr": g.get("kind") == "mr", "hold": g.get("hold")}
     for old in list(sig)[:-20]:  # guardamos solo las últimas 20
         sig.pop(old, None)
     return [[{"text": "✅ Entré", "callback_data": f"in:{k}"}, {"text": "❌ No entré", "callback_data": f"no:{k}"}]]
@@ -458,6 +506,8 @@ async def on_button(cli, q):
     except Exception:
         pass
     lim = pct(W, .8) * sg["tf"] if len(W) + len(Lo) >= 8 else (150 if sg["tf"] <= 5 else 450)
+    if sg.get("mr"):
+        lim = sg["hold"] * sg["tf"]  # rebote: se cierra por tiempo
     ST["open"] = {**sg, "t0": int(time.time()), "last": int(time.time() * 1000), "be": False, "tw": False, "pw": False, "lim": lim}
     _save()
     await send(cli, f"👀 <b>Vigilando tu {'compra' if sg['dir'] > 0 else 'venta'}</b> ({MKC()['fut']} {TFN[sg['tf']]}).\n"
@@ -499,7 +549,7 @@ async def check_open(cli, deps):
         rr = real()
         if done == "tp":
             rr["w"] += 1
-            await send(cli, f"🎯 <b>Tu {lado} llegó al TP1</b> ({px(tp, off)}) en {tmin(int(mins), 1)}: +2R. "
+            await send(cli, f"🎯 <b>Tu {lado} llegó al TP1</b> ({px(tp, off)}) en {tmin(int(mins), 1)}: +{abs(tp - e) / rk:.1f}R. "
                             f"Cierra o asegura la ganancia. Anotada como ganada ✓.", True)
         else:
             if o["be"]:
@@ -511,8 +561,13 @@ async def check_open(cli, deps):
                                 + (f"\n⛔ Llevas {rr['l']} pérdidas hoy: <b>para por hoy</b>." if stopped() else " Respira antes de la siguiente."), True)
     elif not o["tw"] and mins >= o["lim"]:
         o["tw"] = True
-        await send(cli, f"⌛ <b>Tu {lado} lleva {tmin(int(mins), 1)}</b> sin llegar al TP1 ni al SL. Es más de lo normal: "
-                        f"la probabilidad de llegar baja. Valora cerrar{' (ya está protegida en la entrada)' if o['be'] else ''}.", True)
+        if o.get("mr"):
+            ST.pop("open", None)
+            await send(cli, f"⌛ <b>Cierra tu rebote ahora</b>: ya pasaron {tmin(int(mins), 1)} sin llegar al objetivo ni al SL. "
+                            f"Es la regla de salida por tiempo. Anota el resultado con /gane o /perdi.", True)
+        else:
+            await send(cli, f"⌛ <b>Tu {lado} lleva {tmin(int(mins), 1)}</b> sin llegar al TP1 ni al SL. Es más de lo normal: "
+                            f"la probabilidad de llegar baja. Valora cerrar{' (ya está protegida en la entrada)' if o['be'] else ''}.", True)
     elif mins >= 3 * o["lim"]:
         ST.pop("open", None)
         await send(cli, f"Dejo de vigilar tu {lado} ({tmin(int(mins), 1)} abierta). Usa /preciso si sigues dentro.", True)
@@ -682,7 +737,21 @@ def mk_label(off):
     return m["fut"] if off is not None else m["base"]
 
 
+def mr_msg(tf, g, Q, off):
+    n, r1 = size_line(g["entry"], g["sl"])
+    ic, lado = ("🟢", "COMPRA AHORA") if g["dir"] > 0 else ("🔴", "VENDE AHORA")
+    return "\n".join([
+        f"{ic} <b>🔄 REBOTE: {lado}</b> · {mk_label(off)} {TFN[tf]} {'★' * Q['st']}{'☆' * (3 - Q['st'])}",
+        f"Entrada <b>{px(g['entry'], off)}</b> · SL <b>{px(g['sl'], off)}</b> · Objetivo <b>{px(g['tp1'], off)}</b> (la media)",
+        f"📏 Máximo <b>{n} {CNOM}</b> (riesgo ${fmt(n * r1, 0)})",
+        f"⌛ <b>Máximo {tmin(g['hold'], tf)}</b>: si no llega al objetivo ni al SL, cierra al precio que haya.",
+        "🎲 Rebote hacia la media: en las pruebas acertó ~56% de las veces. No es algo seguro.",
+        "⚠️ Apoyo al análisis, no es asesoría."])
+
+
 def entry_msg(tf, g, Q, off, d):
+    if g.get("kind") == "mr":
+        return mr_msg(tf, g, Q, off)
     side = "▲ Señal de compra" if g["dir"] > 0 else "▼ Señal de venta"
     n, r1 = size_line(g["entry"], g["sl"])
     ok = [t for v, t in Q["ck"] if v]
@@ -753,7 +822,7 @@ async def verdict(d, g, tf, blk):
         return False, why, Q
     if Q["st"] < ST["min"]:
         return False, f"la entrada quedó floja ({Q['k']}/6 comprobaciones)", Q
-    if pdir == -g["dir"]:
+    if pdir == -g["dir"] and g.get("kind") != "mr":
         return False, "la predicción ahora va en contra", Q
     k, r1 = size_line(g["entry"], g["sl"])
     if k < 1:
@@ -784,7 +853,7 @@ async def check_tf(cli, tf, deps, cal, warm):
                 ok, why, Q = await verdict(d, g, tf, blk)
                 was = bool(wp and g.get("si") is not None and d[g["si"]]["time"] == wp["time"])
                 if ok:
-                    ht = await hold_txt(cli, tf)
+                    ht = "" if g.get("kind") == "mr" else await hold_txt(cli, tf)
                     await send(cli, study(go_msg(tf, g, Q, off, d, ht) if was else entry_msg(tf, g, Q, off, d) + ("\n" + ht if ht else "")),
                                kb=None if ST.get("open") else follow_kb(tf, g))
                 elif was:
