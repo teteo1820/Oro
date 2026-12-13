@@ -295,10 +295,35 @@ ST.setdefault("tfs", [int(x) for x in os.getenv("TG_TFS", "15").replace(" ", "")
 ST.setdefault("min", 3 if os.getenv("TG_MIN", "2").strip() == "3" else 2)
 ENV_CHAT = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 RIESGO = float(os.getenv("TG_RIESGO", "250") or 250)          # $ máximos por operación
-CONTRATO = 100 if os.getenv("TG_CONTRATO", "MGC").strip().upper() == "GC" else 10
-CNOM = "GC" if CONTRATO == 100 else "MGC"
+# ---- mercados: oro y plata (cada tarea del bot fija el suyo con CUR.set) ----
+import contextvars
+CUR = contextvars.ContextVar("mercado", default="oro")
+_CG = os.getenv("TG_CONTRATO", "MGC").strip().upper()
+_CS = os.getenv("TG_CONTRATO_PLATA", "SIL").strip().upper()
+MKB = {
+    "oro": {"sym": "XAUUSDT", "yh": "gc", "fut": "GC1!", "base": "XAU/USDT", "nd": 1,
+            "k": 100 if _CG == "GC" else 10, "cn": "GC" if _CG == "GC" else "MGC"},
+    "plata": {"sym": "XAGUSDT", "yh": "si", "fut": "SI1!", "base": "XAG/USDT", "nd": 3,
+              "k": 5000 if _CS == "SI" else 1000, "cn": "SI" if _CS == "SI" else "SIL"},
+}
+def MKC():
+    return MKB[CUR.get()]
+class _Dyn:  # se comporta como el valor del mercado actual dentro de f-strings y operaciones
+    def __init__(self, key): self.key = key
+    def __str__(self): return str(MKC()[self.key])
+    def __format__(self, spec): return format(MKC()[self.key], spec)
+    def __rmul__(self, o): return o * MKC()[self.key]
+    def __mul__(self, o): return MKC()[self.key] * o
+    def __eq__(self, o): return MKC()[self.key] == o
+    __hash__ = None
+CONTRATO = _Dyn("k")
+CNOM = _Dyn("cn")
+def mtag(mk=None):
+    """sufijo para claves internas: vacío en oro (compatibilidad), ':ag' en plata."""
+    return "" if (mk or CUR.get()) == "oro" else ":ag"
 MAXPERD = int(os.getenv("TG_MAXPERD", "2") or 2)               # pérdidas reales para parar el día
 ST.setdefault("real", {"d": "", "l": 0, "w": 0})
+ST.setdefault("mk", ["oro", "plata"])
 
 
 def ny_now(t=None):
@@ -341,7 +366,7 @@ def weekend(t=None):
 
 
 STUDY = ("🛑 <b>Fin de semana: GC y Lucid están cerrados</b> (abren el domingo 18:00 de Nueva York). "
-         "Esto es solo el XAU/USDT de Binance, no es una entrada real.\n")
+         "Esto es solo el precio de Binance, no es una entrada real.\n")
 
 
 def study(txt):
@@ -376,8 +401,8 @@ def link_code():
     return hmac.new(TOKEN.encode(), b"vincular-oro", hashlib.sha256).hexdigest()[:10]
 
 
-def fmt(x, n=1):
-    return f"{x:,.{n}f}"
+def fmt(x, n=None):
+    return f"{x:,.{MKC()['nd'] if n is None else n}f}"
 
 
 # ------------------------------------------------------------------ Telegram
@@ -402,9 +427,9 @@ async def send(cli, text, force=False, kb=None):
 # ------------------------------------------------------------------ seguir la operación
 def follow_kb(tf, g):
     """Botones bajo una entrada confirmada. Guarda los datos de la señal para poder seguirla."""
-    k = f"{tf}:{g['time']}"
+    k = f"{tf}:{g['time']}{mtag()}"
     sig = ST.setdefault("sig", {})
-    sig[k] = {"tf": tf, "dir": g["dir"], "entry": g["entry"], "sl": g["sl"], "tp1": g["tp1"], "t": g["time"]}
+    sig[k] = {"tf": tf, "dir": g["dir"], "entry": g["entry"], "sl": g["sl"], "tp1": g["tp1"], "t": g["time"], "mk": CUR.get()}
     for old in list(sig)[:-20]:  # guardamos solo las últimas 20
         sig.pop(old, None)
     return [[{"text": "✅ Entré", "callback_data": f"in:{k}"}, {"text": "❌ No entré", "callback_data": f"no:{k}"}]]
@@ -427,6 +452,7 @@ async def on_button(cli, q):
             await send(cli, "No encontré esa señal (el servidor se reinició). Usa /preciso para ver la situación.", True)
         return
     W, Lo = [], []
+    CUR.set(sg.get("mk", "oro"))
     try:
         W, Lo, _ = await long_stats(cli, sg["tf"])
     except Exception:
@@ -434,7 +460,7 @@ async def on_button(cli, q):
     lim = pct(W, .8) * sg["tf"] if len(W) + len(Lo) >= 8 else (150 if sg["tf"] <= 5 else 450)
     ST["open"] = {**sg, "t0": int(time.time()), "last": int(time.time() * 1000), "be": False, "tw": False, "pw": False, "lim": lim}
     _save()
-    await send(cli, f"👀 <b>Vigilando tu {'compra' if sg['dir'] > 0 else 'venta'}</b> ({TFN[sg['tf']]}).\n"
+    await send(cli, f"👀 <b>Vigilando tu {'compra' if sg['dir'] > 0 else 'venta'}</b> ({MKC()['fut']} {TFN[sg['tf']]}).\n"
                     f"Te aviso si va +1R (para mover el stop a la entrada), si llega al TP1, si toca el SL, "
                     f"o si pasan ~{tmin(lim // sg['tf'], sg['tf'])} sin resultado.\n/cerre si la cierras tú antes.", True)
 
@@ -443,8 +469,9 @@ async def check_open(cli, deps):
     o = ST.get("open")
     if not o:
         return
+    CUR.set(o.get("mk", "oro"))
     r = await cli.get("https://fapi.binance.com/fapi/v1/klines",
-                      params={"symbol": "XAUUSDT", "interval": "1m", "startTime": o["last"], "limit": 500}, timeout=20)
+                      params={"symbol": MKC()["sym"], "interval": "1m", "startTime": o["last"], "limit": 500}, timeout=20)
     r.raise_for_status()
     now_ms = time.time() * 1000
     rows = [x for x in r.json() if x[6] < now_ms]
@@ -453,7 +480,7 @@ async def check_open(cli, deps):
     off = _off["v"]
     dr, e, sl, tp = o["dir"], o["entry"], o["sl"], o["tp1"]
     rk = abs(e - sl)
-    lado = "compra" if dr > 0 else "venta"
+    lado = ("compra" if dr > 0 else "venta") + ("" if CUR.get() == "oro" else " de plata")
     done = None
     for x in rows:
         hi, lo = float(x[2]), float(x[3])
@@ -501,7 +528,7 @@ async def check_open(cli, deps):
     _save()
 
 
-AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
          "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
 
 
@@ -548,14 +575,23 @@ async def handle(cli, msg, deps):
     elif cmd in ("/gane", "/gané"):
         r = real(); r["w"] += 1; _save()
         await send(cli, f"✅ Anotada. Hoy: {r['w']} ganada{'s' if r['w'] != 1 else ''}, {r['l']} perdida{'s' if r['l'] != 1 else ''}.", True)
+    elif cmd == "/mercado":
+        ms = [a.lower() for a in args if a.lower() in MKB]
+        if ms:
+            ST["mk"] = [m for m in ("oro", "plata") if m in ms]; _save()
+        await send(cli, f"Mercados vigilados: <b>{' y '.join(mercados())}</b>.\nCámbialo con /mercado oro, /mercado plata o /mercado oro plata.", True)
     elif cmd in ("/preciso", "/precision", "/precisión"):
         tfs = [int(a) for a in args if a.isdigit() and int(a) in (1, 5, 15, 60, 240)] or ST["tfs"]
+        ms = [a.lower() for a in args if a.lower() in MKB] or mercados()
         await send(cli, "🔍 Calculando…", True)
-        for tf in tfs[:3]:
-            try:
-                await send(cli, await preciso_txt(cli, deps, tf), True)
-            except Exception as e:
-                await send(cli, f"{TFN[tf]}: no pude calcular ({e})", True)
+        for mk in ms:
+            CUR.set(mk)
+            for tf in tfs[:3]:
+                try:
+                    await send(cli, await preciso_txt(cli, deps, tf), True)
+                except Exception as e:
+                    await send(cli, f"{mk} {TFN[tf]}: no pude calcular ({e})", True)
+        CUR.set("oro")
     elif cmd in ("/cerre", "/cerré"):
         o = ST.pop("open", None); _save()
         await send(cli, "Listo, dejo de vigilarla. Si fue pérdida, escribe /perdi; si fue ganancia, /gane." if o else "No estaba vigilando ninguna operación.", True)
@@ -573,24 +609,32 @@ async def handle(cli, msg, deps):
 
 # ------------------------------------------------------------------ mercado
 async def klines(cli, tf, limit=1000):
-    r = await cli.get("https://fapi.binance.com/fapi/v1/klines", params={"symbol": "XAUUSDT", "interval": IVL[tf], "limit": limit}, timeout=20)
+    r = await cli.get("https://fapi.binance.com/fapi/v1/klines", params={"symbol": MKC()["sym"], "interval": IVL[tf], "limit": limit}, timeout=20)
     r.raise_for_status()
     now_ms = time.time() * 1000
     d = [dict(time=x[0] // 1000, open=float(x[1]), high=float(x[2]), low=float(x[3]), close=float(x[4]), volume=float(x[5]))
          for x in r.json() if x[6] < now_ms]  # solo velas cerradas
     if len(d) < 260:
-        raise RuntimeError("pocos datos de XAU/USDT")
+        raise RuntimeError(f"pocos datos de {MKC()['base']}")
     return d
 
 
-_off = {"t": 0, "v": None}
+_OFFS = {k: {"t": 0, "v": None} for k in MKB}
+
+
+class _OffProxy:
+    def __getitem__(self, k): return _OFFS[CUR.get()][k]
+    def __setitem__(self, k, v): _OFFS[CUR.get()][k] = v
+
+
+_off = _OffProxy()
 
 
 def gc_offset(deps, d15):
     """Diferencia reciente GC=F − XAU/USDT (mediana de las últimas ~3 h)."""
     _off["t"] = time.time()
     try:
-        gc, _ = deps["from_yahoo"]("15")
+        gc, _ = deps["from_yahoo"]("15", MKC()["yh"])
         m = {x["time"]: x for x in d15}
         lastT = gc[-1]["time"]
         df = []
@@ -634,7 +678,8 @@ def px(v, off):
 
 
 def mk_label(off):
-    return "GC1!" if off is not None else "XAU/USDT"
+    m = MKC()
+    return m["fut"] if off is not None else m["base"]
 
 
 def entry_msg(tf, g, Q, off, d):
@@ -649,7 +694,7 @@ def entry_msg(tf, g, Q, off, d):
              "🎲 No es una orden ni algo seguro: gana ~4 de cada 10 veces; rachas de pérdidas son normales.",
              f"<i>Perfil {TFN[tf]}: {eff(tf)['nombre']}.</i>"]
     if off is not None:
-        lines.append(f"<i>XAU/USDT {fmt(d[-1]['close'])} · ajuste GC1! {off:+.1f}</i>")
+        lines.append(f"<i>{MKC()['base']} {fmt(d[-1]['close'])} · ajuste {MKC()['fut']} {off:+.{MKC()['nd']}f}</i>")
     lines.append("⚠️ Apoyo al análisis, no es asesoría. Opera con tu propio criterio.")
     return "\n".join(lines)
 
@@ -724,14 +769,15 @@ async def check_tf(cli, tf, deps, cal, warm):
     n = len(d) - 1
     wk = weekend()
     if wk:  # GC y Lucid cerrados: sin avisos de entrada hasta el domingo 18:00 de Nueva York
-        ST.setdefault("pend", {}).pop(str(tf), None)
+        ST.setdefault("pend", {}).pop(str(tf) + mtag(), None)
         return
     blk = news_block(cal) or danger() or stopped()
     PD = ST.setdefault("pend", {})
-    wp = PD.get(str(tf))  # «preparado» que avisamos y sigue sin resolver
+    pk = str(tf) + mtag()
+    wp = PD.get(pk)  # «preparado» que avisamos y sigue sin resolver
     g = S[-1] if S else None
     if g and g["i"] == n:
-        key = f"e:{tf}:{g['time']}"
+        key = f"e:{tf}:{g['time']}{mtag()}"
         if key not in ST["sent"]:
             ST["sent"].append(key)
             if not warm:
@@ -742,26 +788,26 @@ async def check_tf(cli, tf, deps, cal, warm):
                     await send(cli, study(go_msg(tf, g, Q, off, d, ht) if was else entry_msg(tf, g, Q, off, d) + ("\n" + ht if ht else "")),
                                kb=None if ST.get("open") else follow_kb(tf, g))
                 elif was:
-                    await send(cli, study(f"⚠️ <b>NO ENTRES</b> · {TFN[tf]}: el precio llegó a la entrada de la {'compra' if g['dir'] > 0 else 'venta'} preparada, "
+                    await send(cli, study(f"⚠️ <b>NO ENTRES</b> · {mk_label(off)} {TFN[tf]}: el precio llegó a la entrada de la {'compra' if g['dir'] > 0 else 'venta'} preparada, "
                                     f"pero ahora no la confirmo: {why}."))
                 if was:
-                    PD.pop(str(tf), None)
-    if wp and str(tf) in PD and not (P and P["time"] == wp["time"]):
+                    PD.pop(pk, None)
+    if wp and pk in PD and not (P and P["time"] == wp["time"]):
         # el «preparado» desapareció sin entrada: se canceló (cruzó la EMA 50 o pasaron 6 velas)
         filled = any(d[x["si"]]["time"] == wp["time"] for x in S if x.get("si") is not None)
-        PD.pop(str(tf), None)
+        PD.pop(pk, None)
         if not warm and not filled:
-            await send(cli, study(f"❌ <b>CANCELADO</b> · {TFN[tf]}: la {'compra' if wp['dir'] > 0 else 'venta'} preparada no llegó a su entrada "
+            await send(cli, study(f"❌ <b>CANCELADO</b> · {mk_label(off)} {TFN[tf]}: la {'compra' if wp['dir'] > 0 else 'venta'} preparada no llegó a su entrada "
                             f"(o cruzó la EMA 50). <b>No entres.</b>"))
     if P:
-        key = f"p:{tf}:{P['time']}"
+        key = f"p:{tf}:{P['time']}{mtag()}"
         if key not in ST["sent"]:
             ST["sent"].append(key)
             if not warm and not blk:
                 pdir, _ = await asyncio.to_thread(predict_dir, d)
                 if pdir != -P["dir"]:
                     await send(cli, study(pend_msg(tf, P, off, d)))
-                    PD[str(tf)] = {"time": P["time"], "dir": P["dir"]}
+                    PD[pk] = {"time": P["time"], "dir": P["dir"]}
     _save()
 
 
@@ -794,12 +840,12 @@ _HS = {}
 
 async def long_stats(cli, tf):
     """Tiempos de las señales en ~4 páginas de historial (6000 velas), cacheado 1 h."""
-    c = _HS.get(tf)
+    c = _HS.get((CUR.get(), tf))
     if c and time.time() - c[0] < 3600:
         return c[1], c[2], c[3]
     rows, end = [], None
     for _ in range(4):
-        pr = {"symbol": "XAUUSDT", "interval": IVL[tf], "limit": 1500}
+        pr = {"symbol": MKC()["sym"], "interval": IVL[tf], "limit": 1500}
         if end: pr["endTime"] = end
         r = await cli.get("https://fapi.binance.com/fapi/v1/klines", params=pr, timeout=20)
         r.raise_for_status()
@@ -818,7 +864,7 @@ async def long_stats(cli, tf):
     S, _ = await asyncio.to_thread(signals, d, tf)
     W, Lo = hold_stats(d, S, tf)
     days = round(len(d) * tf / 1440)
-    _HS[tf] = (time.time(), W, Lo, days)
+    _HS[(CUR.get(), tf)] = (time.time(), W, Lo, days)
     return W, Lo, days
 
 
@@ -931,7 +977,8 @@ async def resumen_txt(deps):
 async def estado_txt(cli, deps):
     cal = await get_cal(deps)
     out = []
-    for tf in ST["tfs"]:
+    for mk, tf in [(m, t) for m in mercados() for t in ST["tfs"]]:
+        CUR.set(mk)
         try:
             d = await klines(cli, tf)
             off = await offset_for(cli, deps, tf, d)
@@ -945,6 +992,7 @@ async def estado_txt(cli, deps):
             out.append(line)
         except Exception as e:
             out.append(f"<b>{TFN[tf]}</b> · sin datos ({e})")
+    CUR.set("oro")
     blk = news_block(cal)
     h = datetime.now(timezone.utc).hour
     pausa = ST.get("pausa", 0) > time.time()
@@ -959,9 +1007,10 @@ async def estado_txt(cli, deps):
 async def semana_txt(cli):
     """Cómo salieron las señales de los últimos 7 días (TP1 antes que SL), por temporalidad."""
     since = time.time() - 7 * 86400
-    L = ["<b>📊 Las señales de los últimos 7 días</b> (XAU/USDT, con las reglas de cada perfil)"]
+    L = ["<b>📊 Las señales de los últimos 7 días</b> (Binance, con las reglas de cada perfil)"]
     tot_w = tot_l = 0
-    for tf in sorted(set(ST["tfs"]) | {5, 15}):
+    for mk, tf in [(m, t) for m in mercados() for t in sorted(set(ST["tfs"]) | {5, 15})]:
+        CUR.set(mk)
         try:
             d = await klines(cli, tf, 1500)
         except Exception as e:
@@ -976,11 +1025,13 @@ async def semana_txt(cli):
             elif r == "sl": l += 1; rs.append("❌")
             else: o += 1; rs.append("⏳")
         tot_w += w; tot_l += l
+        nm = f"{MKC()['fut'][:2]} {TFN[tf]}"
         if not S:
-            L.append(f"<b>{TFN[tf]}</b>: ninguna señal."); continue
+            L.append(f"<b>{nm}</b>: ninguna señal."); continue
         R = w * RR - l
-        L.append(f"<b>{TFN[tf]}</b>: {len(S)} señal{'es' if len(S) != 1 else ''} · {w} ganada{'s' if w != 1 else ''} · {l} perdida{'s' if l != 1 else ''}" + (f" · {o} abiertas" if o else "")
+        L.append(f"<b>{nm}</b>: {len(S)} señal{'es' if len(S) != 1 else ''} · {w} ganada{'s' if w != 1 else ''} · {l} perdida{'s' if l != 1 else ''}" + (f" · {o} abiertas" if o else "")
                  + f" · resultado {R:+.0f}R\n{''.join(rs[-20:])}")
+    CUR.set("oro")
     L.append("<i>R = lo que arriesgas en una operación. Ganar 1 = +2R, perder 1 = −1R.</i>")
     if tot_w + tot_l:
         L.append(f"Acierto total: {tot_w / (tot_w + tot_l) * 100:.0f}% ({tot_w} de {tot_w + tot_l}).")
@@ -1032,6 +1083,13 @@ async def updates_loop(deps):
                 await asyncio.sleep(30)  # espera antes de reintentar (token mal puesto, red, etc.)
 
 
+WARMED = set()
+
+
+def mercados():
+    return [m for m in ST.get("mk", ["oro"]) if m in MKB] or ["oro"]
+
+
 async def market_loop(deps):
     warm = True  # la primera vuelta solo registra lo que ya había, para no repetir avisos tras reiniciar
     async with httpx.AsyncClient() as cli:
@@ -1043,12 +1101,17 @@ async def market_loop(deps):
                 cal = await get_cal(deps)
                 await check_news(cli, cal, warm)
                 errs = 0
-                for tf in list(ST["tfs"]):
-                    try:
-                        await check_tf(cli, tf, deps, cal, warm)
-                    except Exception as e:
-                        errs += 1
-                        INFO["error"] = f"{TFN.get(tf, tf)}: {type(e).__name__} {e}".strip()
+                for mk in mercados():
+                    CUR.set(mk)
+                    w = warm or mk not in WARMED
+                    WARMED.add(mk)
+                    for tf in list(ST["tfs"]):
+                        try:
+                            await check_tf(cli, tf, deps, cal, w)
+                        except Exception as e:
+                            errs += 1
+                            INFO["error"] = f"{TFN.get(tf, tf)}{'' if mk == 'oro' else ' plata'}: {type(e).__name__} {e}".strip()
+                CUR.set("oro")
                 try:
                     await check_open(cli, deps)
                 except Exception as e:

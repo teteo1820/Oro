@@ -6,7 +6,20 @@
    ===================================================================== */
 const $ = (i) => document.getElementById(i),
   V = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const f = (x, d = 2) => (isFinite(x) ? Number(x).toFixed(d) : "—");
+/* ---------- Mercado: oro o plata ---------- */
+const MKS = {
+  oro: { sym: "XAUUSDT", ws: "xauusdt", base: "XAU/USDT", fut: "GC1!", yh: "gc", spot: "XAU/USD", dec: 2, name: "oro", ic: "🥇" },
+  plata: { sym: "XAGUSDT", ws: "xagusdt", base: "XAG/USDT", fut: "SI1!", yh: "si", spot: "XAG/USD", dec: 3, name: "plata", ic: "🥈" },
+};
+const MKT = (() => {
+  try {
+    return MKS[localStorage.getItem("mkt")] ? localStorage.getItem("mkt") : "oro";
+  } catch (e) {
+    return "oro";
+  }
+})();
+const MK = MKS[MKT];
+const f = (x, d) => (isFinite(x) ? Number(x).toFixed(d ?? MK.dec) : "—");
 let tf = 15,
   minS = 4,
   data = [],
@@ -145,7 +158,7 @@ const PROFILES = {
     noAsia: true,
     htf: true,
     adx: true,
-    res: "+0.25 R por operación (primer 70%: +0.18 · último 30%: +0.39) · 174 operaciones",
+    res: "−0,04 R por operación en sep–dic 2026 (531 operaciones, acierta 36%): <b>ahora sin ventaja</b>. Antes daba +0,25 R",
   },
   15: {
     entry: "ret",
@@ -153,7 +166,7 @@ const PROFILES = {
     noAsia: true,
     htf: false,
     adx: false,
-    res: "+0.22 R por operación (primer 70%: +0.21 · último 30%: +0.22) · 111 operaciones",
+    res: "−0,02 R por operación en jul–dic 2026 (257 operaciones, acierta 35%): <b>ahora sin ventaja</b>. Antes daba +0,22 R",
   },
   60: {
     entry: "brk",
@@ -161,13 +174,20 @@ const PROFILES = {
     noAsia: true,
     htf: false,
     adx: false,
-    res: "+0.14 R por operación (primer 70%: +0.14 · último 30%: +0.15) · 200 operaciones",
+    res: "+0,14 R por operación (medido antes de octubre; no se volvió a medir) · 200 operaciones",
   },
 };
+/* resultados medidos en plata (XAG/USDT real, jul–dic 2026, mismas reglas, costo 0,005 $/onza) */
+const RES_PLATA = {
+  5: "−0,03 R por operación (primera mitad −0,11 · segunda +0,04) · 472 operaciones: sin ventaja",
+  15: "+0,22 R por operación (primera mitad +0,11 · segunda +0,32) · 238 operaciones",
+  60: null,
+};
+const costNow = () => (MKT === "plata" ? (STR.costS ?? 0.005) : +STR.cost || 0);
 /* configuración efectiva: el perfil recomendado de la temporalidad, o la personalizada */
 function eff() {
   if (STR.prof === "auto") {
-    const p = PROFILES[tf];
+    const p = PROFILES[tf] && MKT === "plata" ? { ...PROFILES[tf], res: RES_PLATA[tf] } : PROFILES[tf];
     return p
       ? { ...p, auto: true }
       : { entry: "brk", stop: "atr", noAsia: tf <= 60, htf: false, adx: false, auto: true, res: null };
@@ -336,7 +356,7 @@ function backtest(d, sg) {
     }
     if (res !== null)
       tr.push({
-        r: res - (+STR.cost || 0) / g.risk,
+        r: res - costNow() / g.risk,
         h: g.h ?? new Date(d[g.i].time * 1000).getUTCHours(),
         dir: g.dir,
         i: g.i,
@@ -382,7 +402,7 @@ function btHTML(B, lbl) {
     tile = (k, v) => `<div class="kp"><span>${k}</span><b>${v}</b></div>`;
   const row = (k, x) =>
     `<tr><td>${k}</td><td>${x.n}</td><td>${x.n ? f(x.wr, 0) + "%" : "—"}</td><td>${x.n ? cR(x.exp) : "—"}</td></tr>`;
-  return `<div class="mu" style="font-size:11.5px;margin-bottom:8px">${lbl} · ${f(B.days, 0)} días · costo ${f(+STR.cost, 2)} pts/oper. incluido</div>
+  return `<div class="mu" style="font-size:11.5px;margin-bottom:8px">${lbl} · ${f(B.days, 0)} días · costo ${f(costNow(), MK.dec)} pts/oper. incluido</div>
  <div class="kps">${tile("Operaciones", B.n)}${tile("Win rate", f(B.wr, 1) + "%")}${tile("Por operación", cR(B.exp))}${tile("Profit factor", f(B.pf))}${tile("Drawdown", f(B.dd, 1) + " R")}${tile("Resultado", cR(B.tot))}</div>
  <table class="bt2"><tr><th></th><th>Oper.</th><th>Acierto</th><th>Por oper.</th></tr>${row("Asia", B.asia)}${row("Londres", B.lon)}${row("Nueva York", B.ny)}${row("Compras", B.buy)}${row("Ventas", B.sell)}${row("Primer 70%", B.ins)}${row("Último 30% (prueba)", B.oos)}</table>
  <div class="mu" style="font-size:11px;margin-top:6px">${STR.part ? "Con parcial en +1R el acierto sube, pero cada ganancia es menor: mira «Por operación»." : `Con R:R 1:${RR} necesitas ~${f(be, 0)}% de aciertos para no perder.`} Si «Último 30%» empeora mucho frente a «Primer 70%», la mejora puede ser casualidad.</div>`;
@@ -570,7 +590,7 @@ function pos() {
   const RL = window.RULES,
     lim = Math.min(+RC.x || Infinity, RL && isFinite(RL.leftDay) ? Math.max(0, RL.leftDay) : Infinity);
   $("ps").innerHTML =
-    `<div class="row"><span class="mu">Riesgo USD</span><b>${f(risk)}</b></div><div class="row"><span class="mu">Riesgo por contrato</span><b>${f(g.risk * m)}</b></div><div class="row"><span class="mu">Contratos máx.</span><b>${isFinite(lim) ? Math.min(n, Math.floor(lim / (g.risk * m))) : n}</b></div>${isFinite(lim) && g.risk * m > lim ? `<div class="pz" style="margin-top:8px">⚠️ Un contrato arriesga $${f(g.risk * m, 0)} y tu máximo ahora es $${f(lim, 0)} (riesgo por operación o lo que queda del día). Usa un contrato más pequeño (MGC) o no operes.</div>` : ""}`;
+    `<div class="row"><span class="mu">Riesgo USD</span><b>${f(risk)}</b></div><div class="row"><span class="mu">Riesgo por contrato</span><b>${f(g.risk * m)}</b></div><div class="row"><span class="mu">Contratos máx.</span><b>${isFinite(lim) ? Math.min(n, Math.floor(lim / (g.risk * m))) : n}</b></div>${isFinite(lim) && g.risk * m > lim ? `<div class="pz" style="margin-top:8px">⚠️ Un contrato arriesga $${f(g.risk * m, 0)} y tu máximo ahora es $${f(lim, 0)} (riesgo por operación o lo que queda del día). Usa un contrato más pequeño (${MKT === "plata" ? "SIL" : "MGC"}) o no operes.</div>` : ""}`;
 }
 
 /* ---------- Alertas ---------- */
@@ -658,7 +678,7 @@ function toast(t, ms = 3500) {
 async function load(fit) {
   if (SRC !== "api" && !liveFail && (await loadLive(fit))) return;
   try {
-    const r = await fetch("/api/candles?tf=" + tf);
+    const r = await fetch("/api/candles?sym=" + MK.yh + "&tf=" + tf);
     if (!r.ok) throw 0;
     const j = await r.json();
     data = j.candles;
@@ -996,7 +1016,7 @@ $("ja").onclick = () => {
   $("jtp").value = "";
   const lejos =
     far && Math.abs(typed - now) / now > 0.008
-      ? ` Ojo: el precio actual de ${mname(mkey())} es ${f(now)}. Si usas precios del GC de TradingView, elige la fuente «GC1! estimado».`
+      ? ` Ojo: el precio actual de ${mname(mkey())} es ${f(now)}. Si usas precios del ${MK.fut.slice(0, 2)} de TradingView, elige la fuente «${MK.fut} estimado».`
       : "";
   if (far)
     toast(
@@ -1272,8 +1292,8 @@ function strip() {
   if (weekend(Date.now() / 1000) && D.v !== "stop") {
     D.v = "wait";
     D.t = "MERCADO CERRADO";
-    D.why = "Fin de semana: GC y Lucid están cerrados. Abren el domingo a las 18:00 de Nueva York (23:00 en Londres).";
-    D.hint = "El gráfico sigue con el XAU/USDT de Binance, que se mueve poco el fin de semana. Puedes simular igual desde el panel de predicción.";
+    D.why = "Fin de semana: " + MK.fut.slice(0, 2) + " y Lucid están cerrados. Abren el domingo a las 18:00 de Nueva York (23:00 en Londres).";
+    D.hint = "El gráfico sigue con el " + MK.base + " de Binance, que se mueve poco el fin de semana. Puedes simular igual desde el panel de predicción.";
     D.e = D.sl = D.tp = D.tp2 = D.Q = D.sz = null;
   }
   window.DEC = D;
@@ -1433,11 +1453,11 @@ const TFN = { 1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1D", 7200
 function mkey() {
   const t = $("src").textContent;
   if (t.startsWith("CSV")) return "CSV";
-  if (SRC === "api" || liveFail) return "XAU/USD";
-  return SRC === "gc" && APP ? "GC1!" : BASEK;
+  if (SRC === "api" || liveFail) return MK.spot;
+  return SRC === "gc" && APP ? MK.fut : BASEK;
 }
 function mname(k) {
-  return k === "GC1!" ? "GC1! estimado" : k;
+  return k === "GC1!" || k === "SI1!" ? k + " estimado" : k;
 }
 function agg(d, k) {
   const sec = k * tf * 60,
@@ -1512,8 +1532,8 @@ const sv = () => {
 /* diferencia de precio para seguir una operación de GC1! estimado viendo PAXG (o al revés): ambos salen del mismo feed */
 function mkDelta(mk, cur) {
   if (mk === cur) return 0;
-  if (mk === "GC1!" && cur === BASEK && OFF !== null && OFF !== undefined) return +OFF;
-  if (mk === BASEK && cur === "GC1!") return -APP;
+  if (mk === MK.fut && cur === BASEK && OFF !== null && OFF !== undefined) return +OFF;
+  if (mk === BASEK && cur === MK.fut) return -APP;
   return null;
 }
 function manage() {
@@ -1814,11 +1834,11 @@ function tmo(p, ms) {
 }
 /* XAU/USDT: oro spot en Binance Futuros (mucho más volumen que PAXG) */
 const binanceF = {
-  name: "Binance · XAU/USDT",
-  key: "XAU/USDT",
+  name: "Binance · " + MK.base,
+  key: MK.base,
   async start(g) {
     const r = await tmo(
-      fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=${IV[tf]}&limit=1000`),
+      fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${MK.sym}&interval=${IV[tf]}&limit=1000`),
       7000,
     );
     if (!r.ok) throw r.status;
@@ -1833,7 +1853,7 @@ const binanceF = {
     if (d.length < 50) throw "pocos datos";
     if (g !== gen2) return;
     data = d;
-    ws = new WebSocket(`wss://fstream.binance.com/ws/xauusdt@kline_${IV[tf]}`);
+    ws = new WebSocket(`wss://fstream.binance.com/ws/${MK.ws}@kline_${IV[tf]}`);
     ws.onmessage = (e) => {
       const k = (JSON.parse(e.data) || {}).k;
       if (k) upsert({ time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v });
@@ -1924,7 +1944,7 @@ let best = (() => {
 async function loadLive(fit) {
   const g = ++gen2;
   wsClose();
-  const order = (SRC === "xau" ? [0] : SRC === "live" ? [1, 2, 3] : [best, ...PROV.keys()]).filter(
+  const order = (MKT === "plata" || SRC === "xau" ? [0] : SRC === "live" ? [1, 2, 3] : [best, ...PROV.keys()]).filter(
     (v, i, a) => a.indexOf(v) === i && PROV[v],
   );
   for (const i of order) {
@@ -1961,7 +1981,7 @@ async function loadLive(fit) {
     }
     return true;
   }
-  if (!liveFail) toast("Sin tiempo real en este navegador/red: muestro XAU/USD con retraso y reintento cada minuto");
+  if (!liveFail) toast(`Sin tiempo real en este navegador/red: muestro ${MK.spot} con retraso y reintento cada minuto`);
   liveFail = true;
   return false;
 }
@@ -1986,7 +2006,7 @@ let APP = 0,
   offOK = false,
   offErr = false;
 OFF = OFF === null ? null : +OFF;
-let BASEK = "PAXG";
+let BASEK = MKT === "plata" ? MK.base : "PAXG";
 const OFFS = (() => {
   try {
     return JSON.parse(localStorage.getItem("offs") || "{}");
@@ -1995,6 +2015,7 @@ const OFFS = (() => {
   }
 })();
 if (OFF !== null && OFFS.PAXG == null) OFFS.PAXG = OFF;
+if (MKT === "plata") OFF = OFFS[MK.base] ?? null;
 function shift(d) {
   if (!d) return;
   data.forEach((x) => {
@@ -2015,14 +2036,14 @@ function label() {
     SRC !== "gc"
       ? "⚡ " + PN + " (tiempo real)"
       : OFF === null
-        ? "⚡ " + PN + (offErr ? " · sin ajuste a GC1!" : " · calculando ajuste a GC1!…")
-        : `⚡ GC1! estimado · ${PN} ${OFF >= 0 ? "+" : ""}${f(OFF)}${offOK ? "" : " (último ajuste)"}`;
+        ? "⚡ " + PN + (offErr ? ` · sin ajuste a ${MK.fut}` : ` · calculando ajuste a ${MK.fut}…`)
+        : `⚡ ${MK.fut} estimado · ${PN} ${OFF >= 0 ? "+" : ""}${f(OFF)}${offOK ? "" : " (último ajuste)"}`;
 }
 async function basis() {
   if (SRC !== "gc" || !data.length) return;
   try {
     const t = +tf <= 60 ? tf : 60,
-      r = await fetch("/api/gc?tf=" + t);
+      r = await fetch("/api/gc?sym=" + MK.yh + "&tf=" + t);
     if (!r.ok) throw 0;
     const j = await r.json();
     const m = new Map(data.map((x) => [x.time, x])),
@@ -2061,7 +2082,7 @@ async function basis() {
     offOK = false;
     offErr = true;
     label();
-    if (OFF === null) toast(`No pude leer GC1! ahora: muestro ${BASEK} sin ajuste`);
+    if (OFF === null) toast(`No pude leer ${MK.fut} ahora: muestro ${BASEK} sin ajuste`);
   }
 }
 setInterval(() => {
@@ -2105,7 +2126,7 @@ function infHTML(j) {
     i,
   ) => `<div class="esc ${i ? "" : "p"}"><b class="${x.lado === "compra" ? "up" : "dn"}">${x.lado === "compra" ? "▲" : "▼"} ${esc(x.nombre)}</b> <span class="mu">${i ? "alternativo" : "principal"}</span><div class="mu" style="font-size:12px;margin:3px 0">${esc(x.gatillo)}</div>
   <div class="row"><span class="mu">Entrada</span><b>${f(x.entrada, 1)}</b></div><div class="row"><span class="mu">Stop loss</span><b class="dn">${f(x.sl, 1)}</b></div><div class="row"><span class="mu">TP1 / TP2</span><b class="up">${f(x.tp1, 1)} / ${f(x.tp2, 1)}</b></div>
-  <div class="row"><span class="mu">R:R · Riesgo</span><b>1:${f(x.rr, 1)} · GC $${x.riesgo_gc} · MGC $${x.riesgo_mgc}</b></div></div>`;
+  <div class="row"><span class="mu">R:R · Riesgo</span><b>1:${f(x.rr, 1)} · ${MKT === "plata" ? "SI" : "GC"} $${x.riesgo_gc} · ${MKT === "plata" ? "SIL" : "MGC"} $${x.riesgo_mgc}</b></div></div>`;
   return `<div class="mu" style="font-size:12px;margin:6px 0">${esc(j.fuente)} · última vela ${hr}</div>
  <div class="big">${f(j.precio, 1)} <span class="pill ${tcls(j.sesgo)} ${tcls(j.sesgo)}">Sesgo ${esc(j.sesgo)}</span></div>
  <h2 style="margin-top:10px">Contexto</h2>${tf}
@@ -2120,7 +2141,7 @@ function infHTML(j) {
 async function loadInf() {
   $("ib").innerHTML = '<div class="mu" style="padding:20px 0">Analizando 5m, 15m, 1h y 4h…</div>';
   try {
-    const r = await fetch("/api/analisis");
+    const r = await fetch("/api/analisis?sym=" + MK.yh);
     const j = await r.json();
     if (!r.ok) throw j.detail || r.status;
     INF = j;
@@ -2137,7 +2158,7 @@ async function askIA() {
   b.disabled = true;
   b.textContent = "🤖 Claude está analizando…";
   try {
-    const r = await fetch("/api/analisis?ia=1");
+    const r = await fetch("/api/analisis?ia=1&sym=" + MK.yh);
     const j = await r.json();
     if (!r.ok) throw j.detail || r.status;
     $("iaT").innerHTML = `<div class="ia">${md(j.ia_texto)}</div>`;
@@ -2344,7 +2365,7 @@ function entryAlert(g, Q) {
 }
 /* ---------- Reglas de la cuenta: pérdida diaria y drawdown máximo ---------- */
 var RC = Object.assign(
-  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, lmax: 2, hor: true, rl: null },
+  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, ks: 1000, lmax: 2, hor: true, rl: null },
   (() => {
     try {
       return JSON.parse(localStorage.getItem("rc") || "{}");
@@ -2396,10 +2417,11 @@ function weekend(sec) {
   const { wd, m } = nyParts(sec);
   return (wd === "Fri" && m >= 1020) || wd === "Sat" || (wd === "Sun" && m < 1080);
 }
-const KN = { 10: "MGC", 100: "GC" };
+const KN = { 10: "MGC", 100: "GC", 1000: "SIL", 5000: "SI" };
+const kNow = () => (MKT === "plata" ? +RC.ks || 1000 : +RC.k || 10);
 function sizeFor(e, sl) {
   const R = window.RULES,
-    k = +RC.k || 10,
+    k = kNow(),
     r1 = Math.abs(e - sl) * k,
     lim = Math.min(+RC.x || 250, R && isFinite(R.leftDay) ? Math.max(0, R.leftDay) : Infinity),
     n = r1 > 0 ? Math.floor(lim / r1) : 0;
@@ -2513,10 +2535,11 @@ function rcIn() {
   $("rS").checked = RC.sim;
   $("rX").value = RC.x;
   $("rK").value = RC.k;
+  $("rKs").value = RC.ks;
   $("rL").value = RC.lmax;
   $("rH").checked = RC.hor;
 }
-["rB", "rD", "rM", "rT", "rS", "rX", "rK", "rL", "rH"].forEach(
+["rB", "rD", "rM", "rT", "rS", "rX", "rK", "rKs", "rL", "rH"].forEach(
   (i) =>
     ($(i).onchange = () => {
       RC.b = Math.max(0, +$("rB").value || 0);
@@ -2526,6 +2549,7 @@ function rcIn() {
       RC.sim = $("rS").checked;
       RC.x = Math.max(0, +$("rX").value || 0);
       RC.k = +$("rK").value || 10;
+      RC.ks = +$("rKs").value || 1000;
       RC.lmax = Math.max(0, Math.floor(+$("rL").value || 0));
       RC.hor = $("rH").checked;
       rcSave();
@@ -2552,11 +2576,11 @@ function strUI() {
   ["fEnt", "fStp", "fAsia", "fHtf", "fAdx"].forEach((i) => ($(i).disabled = E.auto));
   $("fPart").checked = STR.part;
   $("fRR").value = String(STR.rr);
-  $("fCost").value = STR.cost;
+  $("fCost").value = costNow();
   const tl = (typeof TFN !== "undefined" && TFN[tf]) || tf + "m";
   $("fNote").innerHTML = E.auto
     ? E.res
-      ? `<b>Perfil para ${tl}</b>, probado con oro real (XAU/USDT) y costos: ${E.res}. Cambia de temporalidad y el perfil cambia solo.`
+      ? `<b>Perfil para ${tl}</b>, probado con ${MK.name} real (${MK.base}) y costos: ${E.res}. Cambia de temporalidad y el perfil cambia solo.`
       : `<b>${tl}</b> todavía no tiene perfil probado: usa entrada en la ruptura y stop por ATR. Los perfiles medidos son 5m, 15m y 1h.`
     : "<b>Personalizado:</b> tus propios ajustes. Compáralos con 📚 Historial largo antes de usarlos.";
 }
@@ -2578,7 +2602,8 @@ function strChanged(e) {
   }
   STR.part = $("fPart").checked;
   STR.rr = +$("fRR").value;
-  STR.cost = Math.max(0, +$("fCost").value || 0);
+  if (MKT === "plata") STR.costS = Math.max(0, +$("fCost").value || 0);
+  else STR.cost = Math.max(0, +$("fCost").value || 0);
   saveStr();
   strUI();
   if (BH) BH.B = backtest(BH.d, signals(BH.d, minS));
@@ -2598,7 +2623,7 @@ async function longHist() {
       out = [];
     for (let k = 0; k < 4; k++) {
       const r = await tmo(
-        fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=${IVB}&limit=1500&endTime=${end}`),
+        fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${MK.sym}&interval=${IVB}&limit=1500&endTime=${end}`),
         8000,
       );
       if (!r.ok) throw 0;
@@ -2611,13 +2636,13 @@ async function longHist() {
     d = out
       .filter((x) => !seen.has(x[0]) && seen.add(x[0]))
       .map((x) => ({ time: x[0] / 1000, open: +x[1], high: +x[2], low: +x[3], close: +x[4], volume: +x[5] }));
-    lbl = "Historial largo · XAU/USDT oro spot (" + IVB + ")";
+    lbl = `Historial largo · ${MK.base} ${MK.name} spot (${IVB})`;
   } catch (e) {
     try {
-      const r = await fetch("/api/gc?n=6000&tf=" + tf);
+      const r = await fetch("/api/gc?sym=" + MK.yh + "&n=6000&tf=" + tf);
       if (!r.ok) throw 0;
       d = (await r.json()).candles;
-      lbl = "Historial largo · GC=F (" + IVB + ")";
+      lbl = `Historial largo · ${MK.yh === "si" ? "SI=F" : "GC=F"} (${IVB})`;
     } catch (e2) {
       d = null;
     }
@@ -2662,3 +2687,44 @@ jr();
 load(true);
 [...$("tfs").children].find((b) => b.dataset.m === "15").classList.add("on");
 $("lv").click();
+
+/* ---------- Selector de mercado (oro / plata) ---------- */
+(function mktUI() {
+  const sel = $("mkt");
+  if (!sel) return;
+  sel.value = MKT;
+  sel.onchange = () => {
+    try {
+      localStorage.setItem("mkt", sel.value);
+    } catch (e) {}
+    location.reload();
+  };
+  document.body.classList.toggle("plata", MKT === "plata");
+  const o = (v) => document.querySelector(`#sr option[value="${v}"]`);
+  if (MKT === "plata") {
+    o("gc").textContent = "⚡ SI1! estimado (tiempo real)";
+    o("xau").textContent = "⚡ XAG/USDT plata spot (tiempo real)";
+    o("live").remove();
+    o("api").textContent = "XAG/USD (retraso ~30 s)";
+    if (SRC === "live") {
+      SRC = "gc";
+      $("sr").value = "gc";
+    }
+    $("mu").innerHTML = '<option value="1000">SIL micro (1.000 oz)</option><option value="5000">SI (5.000 oz)</option>';
+    cs.applyOptions({ priceFormat: { type: "price", precision: 3, minMove: 0.001 } });
+    document.title = "Plata Analyzer · SI / XAGUSD";
+    $("inf").textContent = "📋 Informe SI1!";
+    const ih = document.querySelector("#im h2");
+    if (ih) ih.textContent = "📋 Informe SI1!";
+  }
+  const rk = $("rKw"),
+    rs = $("rKsw");
+  if (rk && rs) {
+    rk.style.display = MKT === "plata" ? "none" : "";
+    rs.style.display = MKT === "plata" ? "" : "none";
+  }
+  try {
+    strUI();
+    pos();
+  } catch (e) {}
+})();

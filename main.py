@@ -31,9 +31,13 @@ app = FastAPI(title="Oro Analyzer")
 _cache: dict = {}
 
 
-def from_yahoo(tf: str):
+FUT = {"gc": "GC=F", "si": "SI=F"}      # oro y plata (futuros COMEX)
+SPOT = {"gc": "XAU/USD", "si": "XAG/USD"}
+
+
+def from_yahoo(tf: str, sym: str = "gc"):
     interval, period, _ = TF[tf]
-    df = yf.Ticker("GC=F").history(period=period, interval=interval)
+    df = yf.Ticker(FUT[sym]).history(period=period, interval=interval)
     if df.empty:
         raise ValueError("Yahoo no devolvio datos (mercado cerrado o limite de uso)")
     if tf == "240":
@@ -41,12 +45,12 @@ def from_yahoo(tf: str):
                                     "Close": "last", "Volume": "sum"}).dropna()
     return [{"time": int(ts.timestamp()), "open": float(r.Open), "high": float(r.High),
              "low": float(r.Low), "close": float(r.Close), "volume": float(r.Volume)}
-            for ts, r in df.tail(MAX_BARS).iterrows()], "GC=F"
+            for ts, r in df.tail(MAX_BARS).iterrows()], FUT[sym]
 
 
-def from_twelvedata(tf: str):
+def from_twelvedata(tf: str, sym: str = "gc"):
     r = httpx.get("https://api.twelvedata.com/time_series", timeout=15, params={
-        "symbol": "XAU/USD", "interval": TF[tf][2], "outputsize": MAX_BARS,
+        "symbol": SPOT[sym], "interval": TF[tf][2], "outputsize": MAX_BARS,
         "timezone": "UTC", "apikey": TD_KEY})
     j = r.json()
     if j.get("status") == "error" or "values" not in j:
@@ -59,22 +63,24 @@ def from_twelvedata(tf: str):
         out.append({"time": int(t.replace(tzinfo=timezone.utc).timestamp()),
                     "open": float(v["open"]), "high": float(v["high"]), "low": float(v["low"]),
                     "close": float(v["close"]), "volume": float(v.get("volume") or 0)})
-    return out, "XAU/USD"
+    return out, SPOT[sym]
 
 
 @app.get("/api/candles")
-def candles(tf: str = "15"):
+def candles(tf: str = "15", sym: str = "gc"):
     if tf not in TF:
         raise HTTPException(400, f"tf debe ser uno de {list(TF)}")
-    hit = _cache.get(tf)
+    if sym not in FUT:
+        raise HTTPException(400, "sym debe ser gc (oro) o si (plata)")
+    hit = _cache.get((tf, sym))
     if hit and time.time() - hit[0] < CACHE_SECONDS:
         return hit[1]
     try:
-        data, symbol = from_twelvedata(tf) if PROVIDER == "twelvedata" else from_yahoo(tf)
+        data, symbol = from_twelvedata(tf, sym) if PROVIDER == "twelvedata" else from_yahoo(tf, sym)
     except Exception as e:
         raise HTTPException(502, f"Error de datos ({PROVIDER}): {e}")
     payload = {"provider": PROVIDER, "symbol": symbol, "candles": data}
-    _cache[tf] = (time.time(), payload)
+    _cache[(tf, sym)] = (time.time(), payload)
     return payload
 
 
@@ -103,16 +109,18 @@ for _p in STATIC:
 _gc_cache: dict = {}
 
 @app.get("/api/gc")
-def gc(tf: str = "15", n: int = 400):
+def gc(tf: str = "15", n: int = 400, sym: str = "gc"):
     """Velas de GC=F (Yahoo Finance, ~10 min de retraso): base GC - PAXG e historial largo para backtesting."""
     if tf not in ("1", "5", "15", "60", "240", "1440"):
         raise HTTPException(400, "tf debe ser 1, 5, 15, 60, 240 o 1440")
+    if sym not in FUT:
+        raise HTTPException(400, "sym debe ser gc (oro) o si (plata)")
     n = max(50, min(int(n), 6000))
-    hit = _gc_cache.get(tf)
+    hit = _gc_cache.get((tf, sym))
     if not (hit and time.time() - hit[0] < 240):
         try:
             interval, period, _ = TF[tf]
-            df = yf.Ticker("GC=F").history(period=period, interval=interval)
+            df = yf.Ticker(FUT[sym]).history(period=period, interval=interval)
             if df.empty:
                 raise ValueError("sin datos")
             if tf == "240":
@@ -120,11 +128,11 @@ def gc(tf: str = "15", n: int = 400):
             data = [{"time": int(ts.timestamp()), "open": float(r.Open), "high": float(r.High), "low": float(r.Low),
                      "close": float(r.Close), "volume": float(r.Volume)} for ts, r in df.iterrows()]
             hit = (time.time(), data)
-            _gc_cache[tf] = hit
+            _gc_cache[(tf, sym)] = hit
         except Exception as e:
             if not hit:
-                raise HTTPException(502, f"Error leyendo GC=F: {e}")
-    return {"symbol": "GC=F", "candles": hit[1][-n:]}
+                raise HTTPException(502, f"Error leyendo {FUT[sym]}: {e}")
+    return {"symbol": FUT[sym], "candles": hit[1][-n:]}
 
 
 # =====================================================================
@@ -139,24 +147,25 @@ _multi_cache: dict = {}
 _ia_cache: dict = {}
 
 
-def _multi():
-    """Velas de 15m, 1h y 4h. Prioriza GC=F (futuro real); si falla, XAU/USD de Twelve Data."""
-    hit = _multi_cache.get("m")
+def _multi(sym="gc"):
+    """Velas de 15m, 1h y 4h. Prioriza el futuro real (GC=F o SI=F); si falla, el spot de Twelve Data."""
+    hit = _multi_cache.get(sym)
     if hit and time.time() - hit[0] < 60:
         return hit[1]
     out, src = {}, None
     try:
         for tf in ("5", "15", "60", "240"):
-            out[tf], _ = from_yahoo(tf)
-        src = "GC1! · Yahoo GC=F (~10 min de retraso)"
+            out[tf], _ = from_yahoo(tf, sym)
+        fu = "GC1!" if sym == "gc" else "SI1!"
+        src = f"{fu} · Yahoo {FUT[sym]} (~10 min de retraso)"
     except Exception:
         if not TD_KEY:
             raise
         for tf in ("5", "15", "60", "240"):
-            out[tf], _ = from_twelvedata(tf)
-        src = "XAU/USD · Twelve Data (GC1! no disponible ahora)"
+            out[tf], _ = from_twelvedata(tf, sym)
+        src = f"{SPOT[sym]} · Twelve Data (futuro no disponible ahora)"
     res = (out, src)
-    _multi_cache["m"] = (time.time(), res)
+    _multi_cache[sym] = (time.time(), res)
     return res
 
 
@@ -214,9 +223,9 @@ def _estado(d):
         elif hi[-1] < hi[-2] and lo[-1] < lo[-2]:
             est = "máximos y mínimos decrecientes"
     return {"tendencia": "alcista" if sc >= 2 else "bajista" if sc <= -2 else "lateral", "puntaje": sc,
-            "estructura": est, "rsi": round(_rsi(c), 1), "atr": round(_atr(d), 2),
-            "ema20": round(e20, 2), "ema50": round(e50, 2), "ema200": round(e200, 2),
-            "max": round(max(x["high"] for x in d[-30:]), 2), "min": round(min(x["low"] for x in d[-30:]), 2)}
+            "estructura": est, "rsi": round(_rsi(c), 1), "atr": round(_atr(d), 4),
+            "ema20": round(e20, 4), "ema50": round(e50, 4), "ema200": round(e200, 4),
+            "max": round(max(x["high"] for x in d[-30:]), 4), "min": round(min(x["low"] for x in d[-30:]), 4)}
 
 
 def _cluster(v, tol):
@@ -229,8 +238,9 @@ def _cluster(v, tol):
     return [(sum(g) / len(g), len(g)) for g in out]
 
 
-def construir_informe():
-    m, fuente = _multi()
+def construir_informe(sym="gc"):
+    m, fuente = _multi(sym)
+    nd, kb, km = (1, 100, 10) if sym == "gc" else (3, 5000, 1000)  # decimales y $ por punto (GC/MGC o SI/SIL)
     d5, d15, d60, d240 = m["5"], m["15"], m["60"], m["240"]
     if min(len(d5), len(d15), len(d60), len(d240)) < 60:
         raise ValueError("pocos datos para analizar")
@@ -246,18 +256,18 @@ def construir_informe():
     lejos = 5 * a60  # ignora niveles demasiado lejanos
     res = sorted([x for x in lv if p + 0.1 * a15 < x[0] < p + lejos], key=lambda x: x[0])[:3]
     sop = sorted([x for x in lv if p - lejos < x[0] < p - 0.1 * a15], key=lambda x: -x[0])[:3]
-    R = [round(x[0], 1) for x in res] + [round(p + k * a60, 1) for k in (2, 3, 4)]
-    S = [round(x[0], 1) for x in sop] + [round(p - k * a60, 1) for k in (2, 3, 4)]
+    R = [round(x[0], nd) for x in res] + [round(p + k * a60, nd) for k in (2, 3, 4)]
+    S = [round(x[0], nd) for x in sop] + [round(p - k * a60, nd) for k in (2, 3, 4)]
     R, S = R[:3], S[:3]
     w = 2 * st["4h"]["puntaje"] + 1.5 * st["1h"]["puntaje"] + st["15m"]["puntaje"] + 0.5 * st["5m"]["puntaje"]
     sesgo = "alcista" if w >= 3 else "bajista" if w <= -3 else "neutral"
-    b = round(0.6 * a60, 1)
+    b = round(0.6 * a60, nd)
 
     def esc(nombre, lado, gatillo, ent, sl, tp1, tp2):
         rr = abs(tp1 - ent) / max(abs(ent - sl), 1e-9)
-        return {"nombre": nombre, "lado": lado, "gatillo": gatillo, "entrada": round(ent, 1), "sl": round(sl, 1),
-                "tp1": round(tp1, 1), "tp2": round(tp2, 1), "rr": round(rr, 1),
-                "riesgo_gc": round(abs(ent - sl) * 100), "riesgo_mgc": round(abs(ent - sl) * 10)}
+        return {"nombre": nombre, "lado": lado, "gatillo": gatillo, "entrada": round(ent, nd), "sl": round(sl, nd),
+                "tp1": round(tp1, nd), "tp2": round(tp2, nd), "rr": round(rr, nd),
+                "riesgo_gc": round(abs(ent - sl) * kb), "riesgo_mgc": round(abs(ent - sl) * km)}
 
     largo_s = esc("Alcista", "compra", f"Rebote en el soporte {S[0]} con vela de rechazo en 5m/15m", S[0], S[0] - b, R[0], R[1])
     corto_s = esc("Bajista", "venta", f"Cierre de vela 1h por debajo de {S[0]} y retest", S[0], S[0] + b, S[1], S[2])
@@ -269,7 +279,7 @@ def construir_informe():
     notas = [f"Zona de ruido entre {S[0]} y {R[0]}: mejor esperar confirmación.",
              f"Sesión actual: {sesion}.",
              "Revisa el calendario económico (Fed, CPI, NFP) antes de entrar."]
-    return {"fuente": fuente, "precio": round(p, 1), "hora": d5[-1]["time"], "sesgo": sesgo,
+    return {"fuente": fuente, "precio": round(p, nd), "hora": d5[-1]["time"], "sesgo": sesgo,
             "tfs": st, "resistencias": R, "soportes": S, "escenarios": escenarios, "notas": notas,
             "ia_disponible": bool(ANT_KEY)}
 
@@ -305,9 +315,11 @@ def analisis_ia(inf):
 
 
 @app.get("/api/analisis")
-def analisis(ia: int = 0):
+def analisis(ia: int = 0, sym: str = "gc"):
+    if sym not in FUT:
+        raise HTTPException(400, "sym debe ser gc (oro) o si (plata)")
     try:
-        inf = construir_informe()
+        inf = construir_informe(sym)
     except Exception as e:
         raise HTTPException(502, f"No pude armar el informe: {e}")
     if ia:
