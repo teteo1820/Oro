@@ -75,11 +75,19 @@ def candles(tf: str = "15", sym: str = "gc"):
     hit = _cache.get((tf, sym))
     if hit and time.time() - hit[0] < CACHE_SECONDS:
         return hit[1]
+    prov = PROVIDER
     try:
-        data, symbol = from_twelvedata(tf, sym) if PROVIDER == "twelvedata" else from_yahoo(tf, sym)
+        data, symbol = from_twelvedata(tf, sym) if prov == "twelvedata" else from_yahoo(tf, sym)
     except Exception as e:
-        raise HTTPException(502, f"Error de datos ({PROVIDER}): {e}")
-    payload = {"provider": PROVIDER, "symbol": symbol, "candles": data}
+        # p. ej. la plata (XAG/USD) no entra en el plan gratis de Twelve Data: usamos Yahoo
+        if prov != "twelvedata":
+            raise HTTPException(502, f"Error de datos ({prov}): {e}")
+        try:
+            prov = "yahoo"
+            data, symbol = from_yahoo(tf, sym)
+        except Exception as e2:
+            raise HTTPException(502, f"Error de datos (twelvedata: {e} · yahoo: {e2})")
+    payload = {"provider": prov, "symbol": symbol, "candles": data}
     _cache[(tf, sym)] = (time.time(), payload)
     return payload
 
@@ -335,6 +343,35 @@ def analisis(ia: int = 0, sym: str = "gc"):
 # =====================================================================
 # CALENDARIO ECONÓMICO (Forex Factory, feed público semanal)
 # =====================================================================
+_tend_cache: dict = {}
+
+
+def tendencia_diaria(sym: str = "gc"):
+    """Media de 200 días del futuro (regla de Paul Tudor Jones): por encima, solo compras; por debajo, solo ventas."""
+    hit = _tend_cache.get(sym)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    c, _ = from_yahoo("1440", sym)
+    cl = [x["close"] for x in c if x.get("close")]
+    if len(cl) < 200:
+        raise ValueError("pocos días de datos")
+    ma = sum(cl[-200:]) / 200
+    res = {"sym": FUT[sym], "cierre": round(cl[-1], 4), "ma200": round(ma, 4), "dir": 1 if cl[-1] > ma else -1,
+           "dist": round((cl[-1] / ma - 1) * 100, 2)}
+    _tend_cache[sym] = (time.time(), res)
+    return res
+
+
+@app.get("/api/tendencia")
+def tendencia(sym: str = "gc"):
+    if sym not in FUT:
+        raise HTTPException(400, "sym debe ser gc (oro) o si (plata)")
+    try:
+        return tendencia_diaria(sym)
+    except Exception as e:
+        raise HTTPException(502, f"No pude calcular la media de 200 días: {e}")
+
+
 _cal_cache: dict = {}
 
 
@@ -439,6 +476,6 @@ def logout():
 try:  # si el bot fallara por cualquier motivo, la app sigue funcionando igual
     import bot as _bot
 
-    _bot.setup(app, from_yahoo=from_yahoo, calendario=calendario, informe=construir_informe)
+    _bot.setup(app, from_yahoo=from_yahoo, calendario=calendario, informe=construir_informe, tendencia=tendencia_diaria)
 except Exception as _e:  # pragma: no cover
     print("Bot de Telegram desactivado:", _e)

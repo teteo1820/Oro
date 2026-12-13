@@ -345,6 +345,7 @@ RIESGO = float(os.getenv("TG_RIESGO", "250") or 250)          # $ máximos por o
 # ---- mercados: oro y plata (cada tarea del bot fija el suyo con CUR.set) ----
 import contextvars
 CUR = contextvars.ContextVar("mercado", default="oro")
+TDX = contextvars.ContextVar("tendencia", default=None)
 _CG = os.getenv("TG_CONTRATO", "MGC").strip().upper()
 _CS = os.getenv("TG_CONTRATO_PLATA", "SIL").strip().upper()
 MKB = {
@@ -583,7 +584,7 @@ async def check_open(cli, deps):
     _save()
 
 
-AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/tendencia — media de 200 días (solo a favor)\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
          "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
 
 
@@ -630,6 +631,20 @@ async def handle(cli, msg, deps):
     elif cmd in ("/gane", "/gané"):
         r = real(); r["w"] += 1; _save()
         await send(cli, f"✅ Anotada. Hoy: {r['w']} ganada{'s' if r['w'] != 1 else ''}, {r['l']} perdida{'s' if r['l'] != 1 else ''}.", True)
+    elif cmd == "/tendencia":
+        if args and args[0].lower() in ("on", "si", "sí", "off", "no"):
+            ST["ma200"] = args[0].lower() in ("on", "si", "sí"); _save()
+        L = [f"📈 Filtro de la media de 200 días: <b>{'activado' if ST.get('ma200', True) else 'desactivado'}</b> (/tendencia on|off)"]
+        for mk in mercados():
+            CUR.set(mk)
+            try:
+                t = await asyncio.to_thread(deps["tendencia"], MKC()["yh"])
+                L.append(f"{MKC()['fut'][:2]}: {fmt(t['cierre'])} vs media {fmt(t['ma200'])} ({t['dist']:+.1f}%) → "
+                         f"<b>{'solo compras' if t['dir'] > 0 else 'solo ventas'}</b>")
+            except Exception as e:
+                L.append(f"{mk}: sin datos ({e})")
+        CUR.set("oro")
+        await send(cli, "\n".join(L), True)
     elif cmd == "/mercado":
         ms = [a.lower() for a in args if a.lower() in MKB]
         if ms:
@@ -728,6 +743,16 @@ async def get_cal(deps):
         return []
 
 
+async def get_tend(deps):
+    """Media de 200 días del futuro del mercado actual (regla de Paul Tudor Jones). None si está apagada o falla."""
+    if not ST.get("ma200", True) or "tendencia" not in deps:
+        return None
+    try:
+        return await asyncio.to_thread(deps["tendencia"], MKC()["yh"])
+    except Exception:
+        return None
+
+
 def px(v, off):
     return fmt(v + off) if off is not None else fmt(v)
 
@@ -824,6 +849,10 @@ async def verdict(d, g, tf, blk):
         return False, f"la entrada quedó floja ({Q['k']}/6 comprobaciones)", Q
     if pdir == -g["dir"] and g.get("kind") != "mr":
         return False, "la predicción ahora va en contra", Q
+    if TDX.get() and TDX.get()["dir"] == -g["dir"]:
+        t = TDX.get()
+        return False, (f"va contra la tendencia diaria: {MKC()['fut'][:2]} está {'por encima' if t['dir'] > 0 else 'por debajo'} "
+                       f"de su media de 200 días ({t['dist']:+.1f}%)"), Q
     k, r1 = size_line(g["entry"], g["sl"])
     if k < 1:
         return False, f"el stop quedó grande: 1 {CNOM} arriesga ${fmt(r1, 0)}, más que tu máximo ${fmt(RIESGO, 0)}", Q
@@ -837,6 +866,7 @@ async def check_tf(cli, tf, deps, cal, warm):
     INFO["precios"][TFN[tf]] = d[-1]["close"]
     n = len(d) - 1
     wk = weekend()
+    TDX.set(await get_tend(deps))
     if wk:  # GC y Lucid cerrados: sin avisos de entrada hasta el domingo 18:00 de Nueva York
         ST.setdefault("pend", {}).pop(str(tf) + mtag(), None)
         return
@@ -874,7 +904,8 @@ async def check_tf(cli, tf, deps, cal, warm):
             ST["sent"].append(key)
             if not warm and not blk:
                 pdir, _ = await asyncio.to_thread(predict_dir, d)
-                if pdir != -P["dir"]:
+                tdir = (TDX.get() or {}).get("dir")
+                if pdir != -P["dir"] and tdir != -P["dir"]:
                     await send(cli, study(pend_msg(tf, P, off, d)))
                     PD[pk] = {"time": P["time"], "dir": P["dir"]}
     _save()
@@ -971,6 +1002,7 @@ async def preciso_txt(cli, deps, tf):
     pred = ("🔮 Predicción próximas " + tmin(HN, tf) + ": " +
             ("sin ventaja clara" if not pdir else f"{'alcista' if pdir > 0 else 'bajista'} ({conf:.0f}% de aciertos en casos parecidos)" if conf else ('alcista' if pdir > 0 else 'bajista')))
     cal = await get_cal(deps)
+    td = await get_tend(deps)
     blk = news_block(cal)
     why = (f"noticia: {blk['titulo']}" if blk else None) or (f"hora peligrosa: {danger()}" if danger() else None) or \
           (f"llevas {real()['l']} pérdidas reales hoy" if stopped() and not weekend() else None)
@@ -995,7 +1027,9 @@ async def preciso_txt(cli, deps, tf):
     elif g and g["i"] >= n - 2 and outcome(d, g)[0] is None:
         Q = await asyncio.to_thread(quality, d, g, tf, pdir)
         k, r1 = size_line(g["entry"], g["sl"])
-        if Q["st"] < 2 or pdir == -g["dir"]:
+        if td and td["dir"] == -g["dir"]:
+            out.append(f"⏸ <b>Ahora: ESPERA</b>. Hay {'compra' if g['dir'] > 0 else 'venta'}, pero va contra la media de 200 días.")
+        elif Q["st"] < 2 or (pdir == -g["dir"] and g.get("kind") != "mr"):
             out.append(f"⏸ <b>Ahora: ESPERA</b>. Hay señal pero es floja ({Q['k']}/6) o la predicción va en contra.")
         elif k < 1:
             out.append(f"⏸ <b>Ahora: ESPERA</b>. El stop está a {fmt(abs(g['entry'] - g['sl']))} pts: 1 {CNOM} arriesga ${fmt(r1, 0)}, más que tu máximo ${fmt(RIESGO, 0)}.")
@@ -1008,6 +1042,9 @@ async def preciso_txt(cli, deps, tf):
         out.append(f"⏳ <b>Posible {'compra' if P['dir'] > 0 else 'venta'}</b> solo si el precio vuelve a {px(P['lv'], off)} (EMA 20); se cancela en {P['left']} velas.")
     else:
         out.append("⏸ <b>Ahora: sin entrada.</b> No hay señal reciente que cumpla las condiciones.")
+    if td:
+        out.append(f"📈 Tendencia diaria: {MKC()['fut'][:2]} {td['dist']:+.1f}% respecto a su media de 200 días → "
+                   f"<b>{'solo compras' if td['dir'] > 0 else 'solo ventas'}</b>")
     out += [stats, pred, "🎲 Estimaciones con datos pasados, no garantías. No es asesoría."]
     return "\n".join(out)
 

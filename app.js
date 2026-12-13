@@ -1258,6 +1258,7 @@ function decide() {
     E = eff();
   if (RU && RU.stop) return { v: "stop", t: "NO OPERES MÁS HOY", why: RU.stop };
   if (NW && NW.block) return { v: "wait", t: "ESPERA", why: NW.msg };
+  const TD = RC.ma ? window.TEND : null;
   const DG = danger(Date.now() / 1000);
   if (DG)
     return {
@@ -1284,6 +1285,7 @@ function decide() {
     }
     if (P && P.dir === -ps.dir)
       return { v: "wait", t: "ESPERA", why: "Hay una señal esperando retroceso, pero la predicción va en contra." };
+    if (TD && TD.dir === -ps.dir) return against(ps.dir, TD);
     const zr = sizeFor(lv, lv - ps.dir * rk);
     if (zr.n < 1) return tooBig(zr);
     return {
@@ -1307,6 +1309,7 @@ function decide() {
         Q,
       };
     if (P && P.dir === -g.dir && g.kind !== "mr") return { v: "wait", t: "ESPERA", why: "La señal y la predicción se contradicen.", Q };
+    if (TD && TD.dir === -g.dir) return against(g.dir, TD, Q);
     const zg = sizeFor(g.entry, g.sl);
     if (zg.n < 1) return tooBig(zg, Q);
     return {
@@ -1339,6 +1342,30 @@ function decide() {
         : "",
   };
 }
+function against(dir, TD, Q) {
+  return {
+    v: "wait",
+    t: "ESPERA",
+    Q,
+    why: `Hay ${dir > 0 ? "compra" : "venta"}, pero va contra la tendencia diaria: ${MK.fut.slice(0, 2)} está ${TD.dir > 0 ? "por encima" : "por debajo"} de su media de 200 días (${TD.dist > 0 ? "+" : ""}${TD.dist}%).`,
+    hint: "Regla de Paul Tudor Jones. En las pruebas, las señales a favor ganaron +0,51 R y las de en contra perdieron −0,22 R. Puedes quitarla en «Reglas de la cuenta».",
+  };
+}
+/* tendencia diaria (media de 200 días del futuro), se pide al servidor cada hora */
+window.TEND = null;
+async function loadTend() {
+  try {
+    const r = await fetch("/api/tendencia?sym=" + MK.yh);
+    if (r.ok) {
+      window.TEND = await r.json();
+      try {
+        strip();
+      } catch (e) {}
+    }
+  } catch (e) {}
+}
+setTimeout(loadTend, 1500);
+setInterval(loadTend, 3600000);
 function tooBig(z, Q) {
   return {
     v: "wait",
@@ -2426,7 +2453,7 @@ function entryAlert(g, Q) {
 }
 /* ---------- Reglas de la cuenta: pérdida diaria y drawdown máximo ---------- */
 var RC = Object.assign(
-  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, ks: 1000, lmax: 2, hor: true, rl: null },
+  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, ks: 1000, ma: true, lmax: 2, hor: true, rl: null },
   (() => {
     try {
       return JSON.parse(localStorage.getItem("rc") || "{}");
@@ -2599,8 +2626,9 @@ function rcIn() {
   $("rKs").value = RC.ks;
   $("rL").value = RC.lmax;
   $("rH").checked = RC.hor;
+  $("rMa").checked = RC.ma;
 }
-["rB", "rD", "rM", "rT", "rS", "rX", "rK", "rKs", "rL", "rH"].forEach(
+["rB", "rD", "rM", "rT", "rS", "rX", "rK", "rKs", "rL", "rH", "rMa"].forEach(
   (i) =>
     ($(i).onchange = () => {
       RC.b = Math.max(0, +$("rB").value || 0);
@@ -2613,6 +2641,7 @@ function rcIn() {
       RC.ks = +$("rKs").value || 1000;
       RC.lmax = Math.max(0, Math.floor(+$("rL").value || 0));
       RC.hor = $("rH").checked;
+      RC.ma = $("rMa").checked;
       rcSave();
       rcUI();
       render();
