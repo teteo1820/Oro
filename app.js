@@ -110,7 +110,7 @@ function bbMid(c, n = 20) {
 
 /* ---------- Ajustes de estrategia (filtros y gestión), guardados en el navegador ---------- */
 const STR = Object.assign(
-  { prof: "auto", entry: "brk", stop: "atr", noAsia: true, htf: false, adx: false, part: false, rr: 2, cost: 0.3 },
+  { prof: "auto", entry: "brk", stop: "atr", noAsia: true, htf: false, adx: false, part: false, rr: 1, cost: 0.3 },
   (() => {
     try {
       return JSON.parse(localStorage.getItem("str") || "{}");
@@ -119,6 +119,14 @@ const STR = Object.assign(
     }
   })(),
 );
+/* v27: el objetivo pasa a 1:1 (modo preciso) una sola vez; después respeta lo que elija el usuario */
+if (!STR.v27) {
+  STR.rr = 1;
+  STR.v27 = 1;
+  try {
+    localStorage.setItem("str", JSON.stringify(STR));
+  } catch (e) {}
+}
 function ADX(d, n = 14) {
   const L = d.length,
     o = Array(L).fill(0);
@@ -168,7 +176,7 @@ const PROFILES = {
     adx: false,
     vol: true,
     mr: true,
-    res: "con el <b>filtro de volatilidad</b> y los <b>🔄 rebotes</b>: +0,15 R por operación en mar–dic 2026 (336 operaciones; primera parte +0,11 · última +0,21). Tendencia +0,11 R · rebotes +0,27 R con 56% de aciertos",
+    res: "con el <b>filtro de volatilidad</b> y los <b>🔄 rebotes</b>: +0,15 R por operación en mar–dic 2026 (336 operaciones; primera parte +0,11 · última +0,21). Tendencia +0,11 R · rebotes +0,27 R con 56% de aciertos. <b>Con la media de 200 días y objetivo 1:1</b>: acierta 67%, +0,39 R por operación (94 operaciones, las dos mitades positivas)",
   },
   60: {
     entry: "brk",

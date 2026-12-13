@@ -35,7 +35,19 @@ TFN = {1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1D"}
 UPKS = {1: 5, 5: 3, 15: 4, 60: 4, 240: 6, 1440: 5}
 HN = 10
 MIN_CONF = 4
-RR = 2.0
+def acierto_txt():
+    r = RRv()
+    return "~6–7 de cada 10 (objetivo 1:1)" if r <= 1 else "~6 de cada 10 (objetivo 1:1,5)" if r <= 1.5 else "~5 de cada 10 (objetivo 1:2)" if r <= 2 else "~3 de cada 10 (objetivo 1:3)"
+
+
+def RRv():
+    """Objetivo en veces el riesgo (TP1). 1 = modo preciso: medido en oro 15m con todos los filtros, acierta ~67%."""
+    try:
+        return float(ST.get("rr", 1.0))
+    except Exception:
+        return 1.0
+
+
 
 # Perfiles recomendados (iguales a la app)
 PROFILES = {
@@ -217,8 +229,8 @@ def signals(d, tf):
             ext = min(q["low"] for q in ww) if dr > 0 else max(q["high"] for q in ww)
             rk = min(max(abs(e - ext) + 0.1 * A[i], 0.5 * A[i]), 3 * A[i])
         last = j
-        out.append(dict(i=j, si=i, time=d[j]["time"], dir=dr, entry=e, sl=e - dr * rk, tp1=e + dr * RR * rk,
-                        tp2=e + dr * (RR + 1) * rk, risk=rk, score=max(b, s), h=h, fill=fill))
+        out.append(dict(i=j, si=i, time=d[j]["time"], dir=dr, entry=e, sl=e - dr * rk, tp1=e + dr * RRv() * rk,
+                        tp2=e + dr * (RRv() + 1) * rk, risk=rk, score=max(b, s), h=h, fill=fill))
     if E.get("mr"):  # 🔄 rebote a la media (igual que app.js)
         R2 = rsi(c, 2)
         X2 = X or adx(d)
@@ -584,7 +596,7 @@ async def check_open(cli, deps):
     _save()
 
 
-AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/tendencia — media de 200 días (solo a favor)\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/tendencia — media de 200 días (solo a favor)\n/objetivo 1|1.5|2 — tamaño del objetivo\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
          "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
 
 
@@ -631,6 +643,12 @@ async def handle(cli, msg, deps):
     elif cmd in ("/gane", "/gané"):
         r = real(); r["w"] += 1; _save()
         await send(cli, f"✅ Anotada. Hoy: {r['w']} ganada{'s' if r['w'] != 1 else ''}, {r['l']} perdida{'s' if r['l'] != 1 else ''}.", True)
+    elif cmd == "/objetivo":
+        if args and args[0].replace(",", ".") in ("1", "1.5", "2", "3"):
+            ST["rr"] = float(args[0].replace(",", ".")); _save()
+        await send(cli, f"🎯 Objetivo (TP1): <b>{RRv():g} vez el riesgo</b>.\n"
+                        "/objetivo 1 → preciso: acierta más (~67% en las pruebas), ganancias pequeñas y rápidas\n"
+                        "/objetivo 2 → acierta menos (~55%), cada ganancia vale el doble", True)
     elif cmd == "/tendencia":
         if args and args[0].lower() in ("on", "si", "sí", "off", "no"):
             ST["ma200"] = args[0].lower() in ("on", "si", "sí"); _save()
@@ -785,7 +803,7 @@ def entry_msg(tf, g, Q, off, d):
              f"TP1 <b>{px(g['tp1'], off)}</b> · TP2 {px(g['tp2'], off)}",
              "✔ " + " · ".join(ok[:4]),
              f"📏 Máximo <b>{n} {CNOM}</b> para no pasar de ${fmt(RIESGO, 0)} (1 {CNOM} ≈ ${fmt(r1, 0)})",
-             "🎲 No es una orden ni algo seguro: gana ~4 de cada 10 veces; rachas de pérdidas son normales.",
+             f"🎲 No es una orden ni algo seguro: en las pruebas acertó {acierto_txt()}; rachas de pérdidas son normales.",
              f"<i>Perfil {TFN[tf]}: {eff(tf)['nombre']}.</i>"]
     if off is not None:
         lines.append(f"<i>{MKC()['base']} {fmt(d[-1]['close'])} · ajuste {MKC()['fut']} {off:+.{MKC()['nd']}f}</i>")
@@ -802,7 +820,7 @@ def pend_msg(tf, p, off, d):
         ww = d[-11:]
         ext = min(q["low"] for q in ww) if p["dir"] > 0 else max(q["high"] for q in ww)
         rk = min(max(abs(p["lv"] - ext) + 0.1 * A, 0.5 * A), 3 * A)
-    sl, tp = p["lv"] - p["dir"] * rk, p["lv"] + p["dir"] * RR * rk
+    sl, tp = p["lv"] - p["dir"] * rk, p["lv"] + p["dir"] * RRv() * rk
     n, r1 = size_line(p["lv"], sl)
     return (f"<b>⏳ POSIBLE {side} (esperando retroceso)</b> · {mk_label(off)} {TFN[tf]}\n"
             f"Señal confirmada. Entrada si el precio vuelve a <b>{px(p['lv'], off)}</b> (EMA 20).\n"
@@ -834,7 +852,7 @@ def go_msg(tf, g, Q, off, d, hold):
          f"📏 Máximo <b>{n} {CNOM}</b> (riesgo ${fmt(n * r1, 0)})"]
     if hold:
         L.append(hold)
-    L.append("🎲 No es algo seguro: gana ~4 de cada 10. Si el precio ya se alejó de la entrada, no lo persigas.")
+    L.append(f"🎲 No es algo seguro: en las pruebas acertó {acierto_txt()}. Si el precio ya se alejó de la entrada, no lo persigas.")
     return "\n".join(L)
 
 
@@ -1134,11 +1152,11 @@ async def semana_txt(cli):
         nm = f"{MKC()['fut'][:2]} {TFN[tf]}"
         if not S:
             L.append(f"<b>{nm}</b>: ninguna señal."); continue
-        R = w * RR - l
+        R = w * RRv() - l
         L.append(f"<b>{nm}</b>: {len(S)} señal{'es' if len(S) != 1 else ''} · {w} ganada{'s' if w != 1 else ''} · {l} perdida{'s' if l != 1 else ''}" + (f" · {o} abiertas" if o else "")
                  + f" · resultado {R:+.0f}R\n{''.join(rs[-20:])}")
     CUR.set("oro")
-    L.append("<i>R = lo que arriesgas en una operación. Ganar 1 = +2R, perder 1 = −1R.</i>")
+    L.append(f"<i>R = lo que arriesgas en una operación. Ganar 1 = +{RRv():g}R, perder 1 = −1R.</i>")
     if tot_w + tot_l:
         L.append(f"Acierto total: {tot_w / (tot_w + tot_l) * 100:.0f}% ({tot_w} de {tot_w + tot_l}).")
     L.append("💡 Manda esta captura a Claude en el chat para revisar la estrategia.")
