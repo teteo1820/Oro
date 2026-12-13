@@ -389,16 +389,119 @@ async def tg(cli, method, **params):
     return j["result"]
 
 
-async def send(cli, text, force=False):
+async def send(cli, text, force=False, kb=None):
     if not ST.get("chat"):
         return False
     if not force and ST.get("pausa", 0) > time.time():
         return False
-    await tg(cli, "sendMessage", chat_id=ST["chat"], text=text, parse_mode="HTML", disable_web_page_preview=True)
+    extra = {"reply_markup": {"inline_keyboard": kb}} if kb else {}
+    await tg(cli, "sendMessage", chat_id=ST["chat"], text=text, parse_mode="HTML", disable_web_page_preview=True, **extra)
     return True
 
 
-AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+# ------------------------------------------------------------------ seguir la operación
+def follow_kb(tf, g):
+    """Botones bajo una entrada confirmada. Guarda los datos de la señal para poder seguirla."""
+    k = f"{tf}:{g['time']}"
+    sig = ST.setdefault("sig", {})
+    sig[k] = {"tf": tf, "dir": g["dir"], "entry": g["entry"], "sl": g["sl"], "tp1": g["tp1"], "t": g["time"]}
+    for old in list(sig)[:-20]:  # guardamos solo las últimas 20
+        sig.pop(old, None)
+    return [[{"text": "✅ Entré", "callback_data": f"in:{k}"}, {"text": "❌ No entré", "callback_data": f"no:{k}"}]]
+
+
+async def on_button(cli, q):
+    data = q.get("data") or ""
+    msg = q.get("message") or {}
+    if str((msg.get("chat") or {}).get("id")) != str(ST.get("chat")):
+        return
+    try:
+        await tg(cli, "answerCallbackQuery", callback_query_id=q["id"])
+        await tg(cli, "editMessageReplyMarkup", chat_id=ST["chat"], message_id=msg["message_id"], reply_markup={"inline_keyboard": []})
+    except Exception:
+        pass
+    act, _, k = data.partition(":")
+    sg = ST.get("sig", {}).get(k)
+    if act == "no" or not sg:
+        if act == "in" and not sg:
+            await send(cli, "No encontré esa señal (el servidor se reinició). Usa /preciso para ver la situación.", True)
+        return
+    W, Lo = [], []
+    try:
+        W, Lo, _ = await long_stats(cli, sg["tf"])
+    except Exception:
+        pass
+    lim = pct(W, .8) * sg["tf"] if len(W) + len(Lo) >= 8 else (150 if sg["tf"] <= 5 else 450)
+    ST["open"] = {**sg, "t0": int(time.time()), "last": int(time.time() * 1000), "be": False, "tw": False, "pw": False, "lim": lim}
+    _save()
+    await send(cli, f"👀 <b>Vigilando tu {'compra' if sg['dir'] > 0 else 'venta'}</b> ({TFN[sg['tf']]}).\n"
+                    f"Te aviso si va +1R (para mover el stop a la entrada), si llega al TP1, si toca el SL, "
+                    f"o si pasan ~{tmin(lim // sg['tf'], sg['tf'])} sin resultado.\n/cerre si la cierras tú antes.", True)
+
+
+async def check_open(cli, deps):
+    o = ST.get("open")
+    if not o:
+        return
+    r = await cli.get("https://fapi.binance.com/fapi/v1/klines",
+                      params={"symbol": "XAUUSDT", "interval": "1m", "startTime": o["last"], "limit": 500}, timeout=20)
+    r.raise_for_status()
+    now_ms = time.time() * 1000
+    rows = [x for x in r.json() if x[6] < now_ms]
+    if not rows:
+        return
+    off = _off["v"]
+    dr, e, sl, tp = o["dir"], o["entry"], o["sl"], o["tp1"]
+    rk = abs(e - sl)
+    lado = "compra" if dr > 0 else "venta"
+    done = None
+    for x in rows:
+        hi, lo = float(x[2]), float(x[3])
+        if (lo <= sl) if dr > 0 else (hi >= sl):
+            done = "sl"; break
+        if (hi >= tp) if dr > 0 else (lo <= tp):
+            done = "tp"; break
+        if not o["be"] and ((hi >= e + rk) if dr > 0 else (lo <= e - rk)):
+            o["be"] = True
+            await send(cli, f"✅ <b>Tu {lado} va +1R</b> ({px(e + dr * rk, off)}). Mueve el stop a la entrada ({px(e, off)}): "
+                            f"así ya no puedes perder en esta operación.", True)
+    o["last"] = rows[-1][6] + 1
+    mins = (time.time() - o["t0"]) / 60
+    if done:
+        ST.pop("open", None)
+        rr = real()
+        if done == "tp":
+            rr["w"] += 1
+            await send(cli, f"🎯 <b>Tu {lado} llegó al TP1</b> ({px(tp, off)}) en {tmin(int(mins), 1)}: +2R. "
+                            f"Cierra o asegura la ganancia. Anotada como ganada ✓.", True)
+        else:
+            if o["be"]:
+                await send(cli, f"↩️ Tu {lado} volvió a la entrada. Si moviste el stop, sales sin pérdida; si no, tocó el SL ({px(sl, off)}). "
+                                f"Si perdiste, escribe /perdi.", True)
+            else:
+                rr["l"] += 1
+                await send(cli, f"🛑 <b>Tu {lado} tocó el stop</b> ({px(sl, off)}): −1R. Anotada como pérdida."
+                                + (f"\n⛔ Llevas {rr['l']} pérdidas hoy: <b>para por hoy</b>." if stopped() else " Respira antes de la siguiente."), True)
+    elif not o["tw"] and mins >= o["lim"]:
+        o["tw"] = True
+        await send(cli, f"⌛ <b>Tu {lado} lleva {tmin(int(mins), 1)}</b> sin llegar al TP1 ni al SL. Es más de lo normal: "
+                        f"la probabilidad de llegar baja. Valora cerrar{' (ya está protegida en la entrada)' if o['be'] else ''}.", True)
+    elif mins >= 3 * o["lim"]:
+        ST.pop("open", None)
+        await send(cli, f"Dejo de vigilar tu {lado} ({tmin(int(mins), 1)} abierta). Usa /preciso si sigues dentro.", True)
+    elif not o["pw"] and mins >= 10:
+        try:
+            d = await klines(cli, o["tf"])
+            pdir, _ = await asyncio.to_thread(predict_dir, d)
+            if pdir == -dr:
+                o["pw"] = True
+                await send(cli, f"⚠️ La predicción de {TFN[o['tf']]} ahora va <b>en contra</b> de tu {lado}. Vigílala de cerca.", True)
+        except Exception:
+            pass
+    _save()
+
+
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
          "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
 
 
@@ -453,8 +556,12 @@ async def handle(cli, msg, deps):
                 await send(cli, await preciso_txt(cli, deps, tf), True)
             except Exception as e:
                 await send(cli, f"{TFN[tf]}: no pude calcular ({e})", True)
+    elif cmd in ("/cerre", "/cerré"):
+        o = ST.pop("open", None); _save()
+        await send(cli, "Listo, dejo de vigilarla. Si fue pérdida, escribe /perdi; si fue ganancia, /gane." if o else "No estaba vigilando ninguna operación.", True)
     elif cmd == "/estado":
-        await send(cli, await estado_txt(cli, deps), True)
+        o = ST.get("open")
+        await send(cli, await estado_txt(cli, deps) + (f"\n👀 Vigilando tu {'compra' if o['dir'] > 0 else 'venta'} {TFN[o['tf']]} desde hace {tmin(int((time.time() - o['t0']) / 60), 1)}" if o else ""), True)
     elif cmd == "/semana":
         await send(cli, "🔍 Revisando la semana…", True)
         await send(cli, await semana_txt(cli), True)
@@ -632,7 +739,8 @@ async def check_tf(cli, tf, deps, cal, warm):
                 was = bool(wp and g.get("si") is not None and d[g["si"]]["time"] == wp["time"])
                 if ok:
                     ht = await hold_txt(cli, tf)
-                    await send(cli, study(go_msg(tf, g, Q, off, d, ht) if was else entry_msg(tf, g, Q, off, d) + ("\n" + ht if ht else "")))
+                    await send(cli, study(go_msg(tf, g, Q, off, d, ht) if was else entry_msg(tf, g, Q, off, d) + ("\n" + ht if ht else "")),
+                               kb=None if ST.get("open") else follow_kb(tf, g))
                 elif was:
                     await send(cli, study(f"⚠️ <b>NO ENTRES</b> · {TFN[tf]}: el precio llegó a la entrada de la {'compra' if g['dir'] > 0 else 'venta'} preparada, "
                                     f"pero ahora no la confirmo: {why}."))
@@ -906,16 +1014,18 @@ async def updates_loop(deps):
     async with httpx.AsyncClient() as cli:
         while True:
             try:
-                res = await tg(cli, "getUpdates", offset=ST["offset"], timeout=25, allowed_updates=["message"])
+                res = await tg(cli, "getUpdates", offset=ST["offset"], timeout=25, allowed_updates=["message", "callback_query"])
                 if (INFO["error"] or "").startswith("Telegram"):
                     INFO["error"] = None  # volvió a funcionar: no dejamos un error viejo a la vista
                 for u in res:
                     ST["offset"] = u["update_id"] + 1
-                    if "message" in u:
-                        try:
+                    try:
+                        if "message" in u:
                             await handle(cli, u["message"], deps)
-                        except Exception as e:
-                            INFO["error"] = f"comando: {e}"
+                        elif "callback_query" in u:
+                            await on_button(cli, u["callback_query"])
+                    except Exception as e:
+                        INFO["error"] = f"comando: {e}"
                 _save()
             except Exception as e:
                 INFO["error"] = f"Telegram: {type(e).__name__} {e}".strip()
@@ -939,9 +1049,14 @@ async def market_loop(deps):
                     except Exception as e:
                         errs += 1
                         INFO["error"] = f"{TFN.get(tf, tf)}: {type(e).__name__} {e}".strip()
+                try:
+                    await check_open(cli, deps)
+                except Exception as e:
+                    errs += 1
+                    INFO["error"] = f"seguimiento: {type(e).__name__} {e}".strip()
                 await check_summary(cli, deps, warm)
                 INFO["ultima"] = int(time.time())
-                if (INFO["error"] or "").startswith(("mercado", "1m", "5m", "15m", "1h", "4h")) and not errs:
+                if (INFO["error"] or "").startswith(("mercado", "seguimiento", "1m", "5m", "15m", "1h", "4h")) and not errs:
                     INFO["error"] = None
                 _save()
             except Exception as e:
