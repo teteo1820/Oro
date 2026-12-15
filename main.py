@@ -155,23 +155,69 @@ _multi_cache: dict = {}
 _ia_cache: dict = {}
 
 
+BSYM = {"gc": "XAUUSDT", "si": "XAGUSDT"}
+BIV = {"5": "5m", "15": "15m", "60": "1h", "240": "4h"}
+_boff: dict = {}
+
+
+def from_binance(tf: str, sym: str = "gc"):
+    """Velas en tiempo real de Binance Futuros (XAU/USDT u XAG/USDT), solo velas cerradas + la actual."""
+    r = httpx.get("https://fapi.binance.com/fapi/v1/klines", timeout=10,
+                  params={"symbol": BSYM[sym], "interval": BIV[tf], "limit": 500})
+    r.raise_for_status()
+    return [{"time": int(x[0] // 1000), "open": float(x[1]), "high": float(x[2]), "low": float(x[3]),
+             "close": float(x[4]), "volume": float(x[5])} for x in r.json()]
+
+
+def futuro_offset(sym: str, b15):
+    """Diferencia entre el futuro (GC=F / SI=F, con retraso) y Binance: mediana de las velas de 15m comunes.
+    Cambia muy despacio, así que el retraso de Yahoo no afecta al precio, que sale de Binance en tiempo real."""
+    hit = _boff.get(sym)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        y, _ = from_yahoo("15", sym)
+        bm = {x["time"]: x["close"] for x in b15}
+        dif = sorted(x["close"] - bm[x["time"]] for x in y[-24:] if x["time"] in bm)
+        off = dif[len(dif) // 2] if len(dif) >= 4 else (hit[1] if hit else None)
+    except Exception:
+        off = hit[1] if hit else None
+    _boff[sym] = (time.time(), off)
+    return off
+
+
 def _multi(sym="gc"):
-    """Velas de 15m, 1h y 4h. Prioriza el futuro real (GC=F o SI=F); si falla, el spot de Twelve Data."""
+    """Velas de 5m, 15m, 1h y 4h. Prioriza Binance en tiempo real ajustado al futuro (GC1!/SI1! estimado);
+    si falla, Yahoo (futuro con ~10 min de retraso) y por último Twelve Data."""
     hit = _multi_cache.get(sym)
-    if hit and time.time() - hit[0] < 60:
+    if hit and time.time() - hit[0] < 30:
         return hit[1]
     out, src = {}, None
+    fu = "GC1!" if sym == "gc" else "SI1!"
     try:
         for tf in ("5", "15", "60", "240"):
-            out[tf], _ = from_yahoo(tf, sym)
-        fu = "GC1!" if sym == "gc" else "SI1!"
-        src = f"{fu} · Yahoo {FUT[sym]} (~10 min de retraso)"
+            out[tf] = from_binance(tf, sym)
+        off = futuro_offset(sym, out["15"])
+        base = "XAU/USDT" if sym == "gc" else "XAG/USDT"
+        if off is not None:
+            for tf in out:
+                out[tf] = [{**x, "open": x["open"] + off, "high": x["high"] + off, "low": x["low"] + off,
+                            "close": x["close"] + off} for x in out[tf]]
+            src = f"{fu} estimado · Binance {base} en tiempo real (ajuste {off:+.{1 if sym == 'gc' else 3}f})"
+        else:
+            src = f"{base} · Binance en tiempo real (sin ajuste a {fu})"
     except Exception:
-        if not TD_KEY:
-            raise
-        for tf in ("5", "15", "60", "240"):
-            out[tf], _ = from_twelvedata(tf, sym)
-        src = f"{SPOT[sym]} · Twelve Data (futuro no disponible ahora)"
+        out = {}
+        try:
+            for tf in ("5", "15", "60", "240"):
+                out[tf], _ = from_yahoo(tf, sym)
+            src = f"{fu} · Yahoo {FUT[sym]} (~10 min de retraso: Binance no respondió)"
+        except Exception:
+            if not TD_KEY:
+                raise
+            for tf in ("5", "15", "60", "240"):
+                out[tf], _ = from_twelvedata(tf, sym)
+            src = f"{SPOT[sym]} · Twelve Data (futuro no disponible ahora)"
     res = (out, src)
     _multi_cache[sym] = (time.time(), res)
     return res

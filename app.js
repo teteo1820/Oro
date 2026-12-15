@@ -2461,7 +2461,7 @@ function entryAlert(g, Q) {
 }
 /* ---------- Reglas de la cuenta: pérdida diaria y drawdown máximo ---------- */
 var RC = Object.assign(
-  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, ks: 1000, ma: true, lmax: 2, hor: true, rl: null },
+  { b: 50000, d: 1000, m: 2000, t: "trail", sim: true, x: 250, k: 10, ks: 1000, ma: true, lmax: 0, hor: true, rl: null },
   (() => {
     try {
       return JSON.parse(localStorage.getItem("rc") || "{}");
@@ -2470,6 +2470,14 @@ var RC = Object.assign(
     }
   })(),
 );
+/* v29: sin límite de pérdidas reales por día (pedido por el usuario); se puede volver a poner en Reglas */
+if (!RC.v29) {
+  RC.lmax = 0;
+  RC.v29 = 1;
+  try {
+    localStorage.setItem("rc", JSON.stringify(RC));
+  } catch (e) {}
+}
 function rcSave() {
   try {
     localStorage.setItem("rc", JSON.stringify(RC));

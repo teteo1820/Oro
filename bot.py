@@ -381,7 +381,7 @@ CNOM = _Dyn("cn")
 def mtag(mk=None):
     """sufijo para claves internas: vacío en oro (compatibilidad), ':ag' en plata."""
     return "" if (mk or CUR.get()) == "oro" else ":ag"
-MAXPERD = int(os.getenv("TG_MAXPERD", "2") or 2)               # pérdidas reales para parar el día
+MAXPERD = int(os.getenv("TG_MAXPERD", "0") or 0)               # pérdidas reales para parar el día (0 = sin límite)
 ST.setdefault("real", {"d": "", "l": 0, "w": 0})
 ST.setdefault("mk", ["oro", "plata"])
 
@@ -639,7 +639,7 @@ async def handle(cli, msg, deps):
     elif cmd in ("/perdi", "/perdí"):
         r = real(); r["l"] += 1; _save()
         await send(cli, (f"⛔ Llevas {r['l']} pérdidas reales hoy. <b>No te enviaré más entradas hasta mañana</b> (18:00 Nueva York). Descansa."
-                         if stopped() else f"Anotada. Llevas {r['l']} pérdida{'s' if r['l'] != 1 else ''} hoy (paro a las {MAXPERD}). Respira antes de la siguiente."), True)
+                         if stopped() else f"Anotada. Llevas {r['l']} pérdida{'s' if r['l'] != 1 else ''} hoy{f' (paro a las {MAXPERD})' if MAXPERD > 0 else ''}. Respira antes de la siguiente."), True)
     elif cmd in ("/gane", "/gané"):
         r = real(); r["w"] += 1; _save()
         await send(cli, f"✅ Anotada. Hoy: {r['w']} ganada{'s' if r['w'] != 1 else ''}, {r['l']} perdida{'s' if r['l'] != 1 else ''}.", True)
