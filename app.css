@@ -1503,3 +1503,7 @@ input:disabled {
 .rrb{display:flex;gap:6px;align-items:center}
 .rrb input{flex:1;min-width:0}
 .rrb button{padding:6px 10px;white-space:nowrap}
+
+.auto{margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}
+.auto h3{font-size:14px;margin:0 0 2px}
+.auto table{font-size:12px}

@@ -2834,3 +2834,71 @@ $("lv").click();
     pos();
   } catch (e) {}
 })();
+
+/* ---------- 🤖 Simulador automático: el servidor simula cada señal de 2★ o más en su temporalidad ---------- */
+let AUTO = (() => {
+  try {
+    return JSON.parse(localStorage.getItem("autosim") || "[]");
+  } catch (e) {
+    return [];
+  }
+})();
+async function autoLoad() {
+  try {
+    const r = await fetch("/api/autosim", { cache: "no-store" });
+    if (!r.ok) return autoUI(false);
+    const j = await r.json(),
+      m = new Map(AUTO.map((t) => [t.id, t]));
+    (j.trades || []).forEach((t) => m.set(t.id, t)); // el servidor manda; lo viejo se conserva aquí aunque el servidor se reinicie
+    AUTO = [...m.values()].sort((a, b) => a.t0 - b.t0).slice(-500);
+    try {
+      localStorage.setItem("autosim", JSON.stringify(AUTO));
+    } catch (e) {}
+    autoUI(true);
+  } catch (e) {
+    autoUI(false);
+  }
+}
+function autoUI(online) {
+  const el = $("auto");
+  if (!el) return;
+  const TFL = { 1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h" },
+    nm = (t) => (t.mk === "plata" ? "SI" : "GC") + " " + (TFL[t.tf] || t.tf + "m"),
+    dec = (t) => (t.mk === "plata" ? 3 : 1),
+    pxs = (t, v) => Number(v + (t.off || 0)).toFixed(dec(t)),
+    hm = (s) => new Date(s * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }),
+    grp = {};
+  AUTO.forEach((t) => {
+    const g = (grp[t.mk + ":" + t.tf] = grp[t.mk + ":" + t.tf] || { t, n: 0, w: 0, R: 0, o: 0 });
+    if (t.st === "open") g.o++;
+    else {
+      g.n++;
+      if (t.r > 0) g.w++;
+      g.R += t.r || 0;
+    }
+  });
+  const rows = Object.values(grp)
+    .sort((a, b) => a.t.mk.localeCompare(b.t.mk) || a.t.tf - b.t.tf)
+    .map(
+      (g) =>
+        `<tr><td>${nm(g.t)}</td><td>${g.n}</td><td><b class="${g.n && g.w / g.n >= 0.5 ? "up" : "dn"}">${g.n ? Math.round((g.w / g.n) * 100) + "%" : "—"}</b></td><td class="${g.R >= 0 ? "up" : "dn"}">${g.R >= 0 ? "+" : ""}${g.R.toFixed(1)}R</td><td>${g.o || ""}</td></tr>`,
+    )
+    .join("");
+  const ST_ = { tp: "✅ Objetivo", sl: "❌ Stop", time: "⏱ Tiempo", open: "⏳ Abierta" },
+    last = AUTO.slice(-15)
+      .reverse()
+      .map(
+        (t) =>
+          `<tr><td>${hm(t.t0)}</td><td>${nm(t)}</td><td class="${t.dir > 0 ? "up" : "dn"}">${t.kind === "mr" ? "🔄 " : ""}${t.dir > 0 ? "Compra" : "Venta"} ${"★".repeat(t.stars)}</td><td>${pxs(t, t.entry)}</td><td>${ST_[t.st] || t.st}${t.st === "open" ? " · " + Math.round((Date.now() / 1000 - t.t0) / 60) + " min" : ""}</td><td class="${(t.r || 0) >= 0 ? "up" : "dn"}">${t.r == null ? "" : (t.r >= 0 ? "+" : "") + t.r.toFixed(2) + "R"}</td></tr>`,
+      )
+      .join("");
+  el.innerHTML = `<h3>🤖 Simulador automático</h3>
+  <div class="mu" style="font-size:12px;margin:2px 0 6px">Cada señal de 2★ o más (5m, 15m y 1h, oro y plata) se simula sola en su propia temporalidad, aunque la app esté cerrada. ${online ? "" : "· <b>sin conexión con el servidor</b>"}</div>
+  ${rows ? `<div class="s"><table><tr><th>Mercado</th><th>Cerradas</th><th>Acierto</th><th>Resultado</th><th>Abiertas</th></tr>${rows}</table></div>` : '<div class="mu" style="font-size:12px">Todavía no hay simulaciones: aparecerán con la próxima señal.</div>'}
+  ${last ? `<div class="s" style="margin-top:6px"><table><tr><th>Hora</th><th>Mercado</th><th>Señal</th><th>Entrada</th><th>Estado</th><th>R</th></tr>${last}</table></div>` : ""}`;
+}
+autoUI(true);
+setTimeout(autoLoad, 2000);
+setInterval(() => {
+  if (!document.hidden) autoLoad();
+}, 60000);

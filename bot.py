@@ -450,6 +450,8 @@ INFO = {"bot": None, "error": None, "ultima": None, "precios": {}}
 
 def _save():
     ST["sent"] = ST["sent"][-500:]
+    ST["auto"] = ST.get("auto", [])[-400:]
+    ST["auto_seen"] = ST.get("auto_seen", [])[-600:]
     try:
         with open(STATE_FILE, "w") as fh:
             json.dump(ST, fh)
@@ -596,7 +598,7 @@ async def check_open(cli, deps):
     _save()
 
 
-AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/tendencia — media de 200 días (solo a favor)\n/objetivo 1|1.5|2 — tamaño del objetivo\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
+AYUDA = ("<b>Comandos</b>\n/estado — situación ahora\n/preciso — entrada precisa y cuánto tiempo mantener (/preciso 5 para 5m)\n/perdi — anotar una pérdida real\n/cerre — dejar de vigilar tu operación\n/gane — anotar una ganancia real\n/resumen — resumen del mercado\n/mercado oro plata — qué mercados vigilar\n/tendencia — media de 200 días (solo a favor)\n/objetivo 1|1.5|2 — tamaño del objetivo\n/auto — resultados del simulador automático\n/semana — cómo salieron las señales de los últimos 7 días\n/minimo 2 o /minimo 3 — estrellas mínimas\n"
          "/tf 5 15 60 — temporalidades a vigilar\n/pausa 2 — silenciar 2 horas (sin número: hasta /reanudar)\n/reanudar — volver a avisar\n/ayuda — esta lista")
 
 
@@ -643,6 +645,8 @@ async def handle(cli, msg, deps):
     elif cmd in ("/gane", "/gané"):
         r = real(); r["w"] += 1; _save()
         await send(cli, f"✅ Anotada. Hoy: {r['w']} ganada{'s' if r['w'] != 1 else ''}, {r['l']} perdida{'s' if r['l'] != 1 else ''}.", True)
+    elif cmd in ("/auto", "/simulador"):
+        await send(cli, auto_txt(), True)
     elif cmd == "/objetivo":
         if args and args[0].replace(",", ".") in ("1", "1.5", "2", "3"):
             ST["rr"] = float(args[0].replace(",", ".")); _save()
@@ -1209,6 +1213,98 @@ async def updates_loop(deps):
 
 WARMED = set()
 
+# ------------------------------------------------------------------ 🤖 simulador automático
+AUTO_TFS = [int(x) for x in os.getenv("AUTO_TFS", "5,15,60").replace(" ", "").split(",") if x.isdigit() and int(x) in IVL] or [5, 15, 60]
+AUTO_MAXBARS = 96  # una operación de tendencia sin resultado se cierra tras 96 velas (8 h en 5m, 24 h en 15m)
+ST.setdefault("auto", [])
+ST.setdefault("auto_seen", [])
+
+
+async def auto_tf(cli, tf, deps, cal, warm):
+    """Simula sola cada señal que cumpliría las reglas del aviso (2★ o más, filtros incluidos), en su temporalidad."""
+    d = await klines(cli, tf)
+    S, _ = await asyncio.to_thread(signals, d, tf)
+    g = S[-1] if S else None
+    n = len(d) - 1
+    if not g or g["i"] != n:
+        return
+    key = f"{CUR.get()}:{tf}:{g['time']}"
+    if key in ST["auto_seen"]:
+        return
+    ST["auto_seen"].append(key)
+    if warm:
+        return
+    TDX.set(await get_tend(deps))
+    blk = news_block(cal) or danger()
+    ok, why, Q = await verdict(d, g, tf, blk)
+    if not ok or Q["st"] < 2:
+        return
+    ST["auto"].append({
+        "id": key, "mk": CUR.get(), "tf": tf, "dir": g["dir"], "kind": g.get("kind", "tend"), "stars": Q["st"],
+        "entry": g["entry"], "sl": g["sl"], "tp": g["tp1"], "risk": abs(g["entry"] - g["sl"]), "off": _off["v"],
+        "t0": int(d[n]["time"]) + tf * 60, "last": (int(d[n]["time"]) + tf * 60) * 1000,
+        "lim": (g.get("hold") or AUTO_MAXBARS) * tf * 60, "st": "open", "t1": None, "r": None})
+
+
+async def auto_update(cli):
+    """Cierra las simulaciones abiertas con velas de 1 minuto: objetivo, stop o tiempo."""
+    now = time.time()
+    for mk in MKB:
+        op = [t for t in ST["auto"] if t["st"] == "open" and t["mk"] == mk]
+        if not op:
+            continue
+        CUR.set(mk)
+        r = await cli.get("https://fapi.binance.com/fapi/v1/klines", timeout=20,
+                          params={"symbol": MKC()["sym"], "interval": "1m", "startTime": min(t["last"] for t in op), "limit": 1000})
+        r.raise_for_status()
+        rows = [x for x in r.json() if x[6] < now * 1000]
+        for t in op:
+            dr, e, sl, tp, rk = t["dir"], t["entry"], t["sl"], t["tp"], t["risk"] or 1e-9
+            for x in rows:
+                if x[0] < t["last"]:
+                    continue
+                hi, lo, cl = float(x[2]), float(x[3]), float(x[4])
+                if (lo <= sl) if dr > 0 else (hi >= sl):
+                    t.update(st="sl", r=-1.0, t1=int(x[0] // 1000) + 60)
+                elif (hi >= tp) if dr > 0 else (lo <= tp):
+                    t.update(st="tp", r=round(abs(tp - e) / rk, 2), t1=int(x[0] // 1000) + 60)
+                elif x[0] // 1000 + 60 - t["t0"] >= t["lim"]:
+                    t.update(st="time", r=round((cl - e) * dr / rk, 2), t1=int(x[0] // 1000) + 60)
+                t["last"] = x[6] + 1
+                if t["st"] != "open":
+                    break
+    CUR.set("oro")
+
+
+def auto_stats():
+    res = {}
+    for t in ST["auto"]:
+        k = f"{t['mk']}:{t['tf']}"
+        a = res.setdefault(k, {"mk": t["mk"], "tf": t["tf"], "n": 0, "ganadas": 0, "R": 0.0, "abiertas": 0})
+        if t["st"] == "open":
+            a["abiertas"] += 1
+            continue
+        a["n"] += 1
+        a["ganadas"] += 1 if (t["r"] or 0) > 0 else 0
+        a["R"] = round(a["R"] + (t["r"] or 0), 2)
+    for a in res.values():
+        a["acierto"] = round(a["ganadas"] / a["n"] * 100) if a["n"] else None
+    return sorted(res.values(), key=lambda a: (a["mk"], a["tf"]))
+
+
+def auto_txt():
+    st = auto_stats()
+    if not st:
+        return "🤖 El simulador automático aún no tiene operaciones. Cada señal de 2★ o más (5m, 15m y 1h) se simula sola."
+    L = ["<b>🤖 Simulador automático</b> (señales de 2★ o más, simuladas en su temporalidad)"]
+    for a in st:
+        nm = f"{'GC' if a['mk'] == 'oro' else 'SI'} {TFN[a['tf']]}"
+        L.append(f"<b>{nm}</b>: {a['n']} cerradas · acierto {a['acierto'] if a['acierto'] is not None else '—'}% · {a['R']:+.1f}R"
+                 + (f" · {a['abiertas']} abierta{'s' if a['abiertas'] != 1 else ''}" if a["abiertas"] else ""))
+    L.append("<i>R = veces el riesgo. Sin comisiones. Detalle en la app, en el Diario.</i>")
+    return "\n".join(L)
+
+
 
 def mercados():
     return [m for m in ST.get("mk", ["oro"]) if m in MKB] or ["oro"]
@@ -1236,6 +1332,20 @@ async def market_loop(deps):
                             errs += 1
                             INFO["error"] = f"{TFN.get(tf, tf)}{'' if mk == 'oro' else ' plata'}: {type(e).__name__} {e}".strip()
                 CUR.set("oro")
+                if not weekend():
+                    for mk in ("oro", "plata"):
+                        CUR.set(mk)
+                        for tf in AUTO_TFS:
+                            try:
+                                await auto_tf(cli, tf, deps, cal, warm)
+                            except Exception as e:
+                                errs += 1
+                                INFO["error"] = f"{TFN.get(tf, tf)} simulador: {type(e).__name__} {e}".strip()
+                    CUR.set("oro")
+                try:
+                    await auto_update(cli)
+                except Exception as e:
+                    INFO["error"] = f"seguimiento simulador: {type(e).__name__} {e}".strip()
                 try:
                     await check_open(cli, deps)
                 except Exception as e:
@@ -1271,6 +1381,10 @@ def setup(app, **deps):
                 "link": f"https://t.me/{INFO['bot']}?start={link_code()}" if INFO["bot"] else None,
                 "tfs": [TFN[t] for t in ST["tfs"]], "min": ST["min"], "pausa": ST.get("pausa", 0) > time.time(),
                 "ultima": INFO["ultima"], "error": INFO["error"]}
+
+    @app.get("/api/autosim")
+    async def autosim():
+        return {"tfs": [TFN[t] for t in AUTO_TFS], "stats": auto_stats(), "trades": ST.get("auto", [])[-200:]}
 
     @app.post("/api/telegram/prueba")
     async def tg_prueba():
